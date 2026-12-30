@@ -1,0 +1,1 @@
+{"name":"hearthstone-exchange","private":true,"type":"module","scripts":{"test":"node --test","dev":"node local.mjs","deploy":"wrangler deploy","cf:dev":"wrangler dev"},"devDependencies":{"wrangler":"^4.0.0"}}

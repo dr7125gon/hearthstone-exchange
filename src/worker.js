@@ -1,0 +1,12 @@
+import {fresh,assertState} from './engine.js';
+import {handle,getSnapshot} from './api.js';
+export class Exchange {
+ constructor(ctx,env){this.ctx=ctx;this.env=env;this.sql=ctx.storage.sql;this.sql.exec('CREATE TABLE IF NOT EXISTS state_chunks (n INTEGER PRIMARY KEY, body TEXT NOT NULL)');}
+ transact(fn){return this.ctx.storage.transactionSync(()=>{let chunks=this.sql.exec('SELECT body FROM state_chunks ORDER BY n').toArray();let state=chunks.length?JSON.parse(chunks.map(r=>r.body).join('')):fresh();let before=JSON.stringify(state);let result=fn(state);assertState(state);let after=JSON.stringify(state);if(before!==after||!chunks.length){this.sql.exec('DELETE FROM state_chunks');for(let i=0;i<after.length;i+=100000)this.sql.exec('INSERT INTO state_chunks VALUES (?,?)',i/100000,after.slice(i,i+100000));}return result;});}
+ fetch(req){return handle(req,this.env,this,{internal:new URL(req.url).pathname==='/internal/sync'});}
+}
+const obj=env=>env.EXCHANGE.get(env.EXCHANGE.idFromName('ap-standard-exchange-v1'));
+export default {
+ async fetch(req,env){let path=new URL(req.url).pathname;if(path.startsWith('/api/'))return obj(env).fetch(req);if(path.startsWith('/internal/'))return new Response('Not found',{status:404});return env.ASSETS.fetch(req);},
+ async scheduled(event,env,ctx){let data;try{data={snapshot:await getSnapshot(env.SNAPSHOT_URL)}}catch(e){data={error:e.message}}let res=await obj(env).fetch('https://internal.invalid/internal/sync',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(data)});if(!res.ok)console.error('sync failed',await res.text());}
+};
