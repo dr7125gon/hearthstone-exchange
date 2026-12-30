@@ -86,7 +86,7 @@ test('trade API reports resting, filled and cancelled shares for visible notific
  let r=await post('short',{k,q:2,price:150,type:'limit'});assert.equal(r.status,200);assert.deepEqual(await r.json(),{ok:true,filled:0,remaining:2,cancelled:0});
  let order=s.orders.find(o=>o.kind==='short');r=await post('cancel',{id:order.id});assert.equal(r.status,200);
  r=await post('short',{k,q:2,type:'market'});assert.equal(r.status,200);assert.deepEqual(await r.json(),{ok:true,filled:2,remaining:0,cancelled:0});
- s.orders=s.orders.filter(o=>!(o.u==='mm'&&o.k===k&&o.side==='sell'));
+ s.orders=s.orders.filter(o=>!(o.u==='mm'&&o.k===k&&o.side==='sell'));s.source.end=end-31*60000;
  r=await post('cover',{k,q:2,type:'market'});assert.equal(r.status,200);assert.deepEqual(await r.json(),{ok:true,filled:0,remaining:0,cancelled:2});E.assertState(s);
 });
 
@@ -220,7 +220,7 @@ test('amending an already partially filled order does not count old fills as new
 
 test('new maker quote targets 1050 shares per side and tighter price ladder without new currency',()=>{
  let {s,k,end}=listing(),issued=s.issued;E.quote(s,end);
- let orders=s.orders.filter(o=>o.u==='mm'&&o.k===k);
+ let orders=s.orders.filter(o=>o.u==='mm'&&o.k===k&&!o.backstop);
  assert.equal(s.settings.lot,70);assert.equal(s.settings.spread,.018);assert.equal(s.settings.levelSpacing,.02);
  assert.equal(orders.filter(o=>o.side==='buy').reduce((n,o)=>n+o.q,0),1050);
  assert.equal(orders.filter(o=>o.side==='sell').reduce((n,o)=>n+o.q,0),1050);
@@ -237,4 +237,40 @@ test('legacy default quote settings upgrade once without overwriting custom sens
  assert.deepEqual(s.settings,{spread:.018,depth:5,lot:70,sensitivity:1.5,levelSpacing:.02});assert.equal(s.lastQuote,0);
  s.settings.lot=80;E.upgradeQuoteSettings(s);assert.equal(s.settings.lot,80);
  let other=E.fresh(t);delete other.quotePolicyVersion;other.settings={spread:.04,depth:5,lot:125,sensitivity:2};E.upgradeQuoteSettings(other);assert.equal(other.settings.spread,.04);assert.equal(other.settings.lot,125);
+});
+
+
+test('market short can fill partially or accept zero fills without borrowing or reserving funds',()=>{
+ let {s,a,b,k,end}=listing();s.orders=[];let cash=s.users[b].cash,inventory=s.stocks[k].inventory,issued=s.issued;
+ assert.equal(E.short(s,b,{k,q:1000,type:'market'},end),0);assert.equal(s.users[b].cash,cash);assert.equal(s.stocks[k].inventory,inventory);assert.equal(s.users[b].short[k],undefined);
+ E.order(s,a,{k,side:'buy',type:'limit',q:5,price:100},end);
+ assert.equal(E.short(s,b,{k,q:1000,type:'market'},end),5);assert.equal(s.users[b].short[k].q,5);assert.equal(s.users[b].cash,cash-500);assert.equal(s.issued,issued);E.assertState(s);
+});
+test('limit short may rest without any bid, even before maker fallback',()=>{
+ let {s,b,k,end}=listing();s.orders=[];let cash=E.available(s,b);
+ assert.equal(E.short(s,b,{k,q:10,price:120,type:'limit'},end),0);let o=s.orders.find(o=>o.kind==='short');assert.equal(o.q,10);assert.equal(E.available(s,b),cash-1200);E.assertState(s);
+});
+test('maker has distant backstop on both sides and replenishes an exhausted side without printing money',()=>{
+ let {s,a,k,end}=listing(),issued=s.issued;E.quote(s,end);
+ let backups=s.orders.filter(o=>o.u==='mm'&&o.k===k&&o.backstop);assert.equal(backups.length,2);assert.equal(backups.find(o=>o.side==='buy').q,10);assert.equal(backups.find(o=>o.side==='sell').q,10);
+ assert.ok(backups.find(o=>o.side==='buy').price< E.mark(s,k,end)*.9);assert.ok(backups.find(o=>o.side==='sell').price> E.mark(s,k,end)*1.1);
+ s.orders=s.orders.filter(o=>!(o.u==='mm'&&o.k===k&&o.side==='buy'));
+ E.ensureBackstop(s,end);let bid=s.orders.find(o=>o.u==='mm'&&o.k===k&&o.side==='buy');assert.ok(bid&&bid.backstop);assert.equal(s.issued,issued);E.assertState(s);
+});
+test('backstop reallocates locked maker cash without touching player orders or leaving other bid side empty',()=>{
+ let {s,a,b,names}=setup(),i=E.propose(s,a,'P1',t),j=E.propose(s,a,'P2',t);E.admin(s,{action:'early-list',keys:[i.k,j.k]},t);
+ E.admin(s,{action:'inject',amount:10000-s.mm},t);E.quote(s,t);
+ // Exhaust one side without injecting cash, and allocate remaining cash to another stock.
+ s.orders=s.orders.filter(o=>o.u!=='mm');
+ s.orders.push({id:String(++s.seq),u:'mm',k:i.k,side:'buy',q:100,price:100,t});
+ E.order(s,b,{k:j.k,side:'buy',q:1,price:1,type:'limit'},t);
+ let playerOrder=s.orders.find(o=>o.u===b),issued=s.issued;
+ E.ensureBackstop(s,t);
+ assert.ok(s.orders.some(o=>o.u==='mm'&&o.k===i.k&&o.side==='buy'));
+ assert.ok(s.orders.some(o=>o.u==='mm'&&o.k===j.k&&o.side==='buy'));
+ assert.ok(s.orders.some(o=>o.id===playerOrder.id&&o.q===1));assert.equal(s.issued,issued);E.assertState(s);
+});
+test('backstop never quotes when there is no cash or inventory and respects stale data',()=>{
+ let {s,a,k,end}=listing();E.admin(s,{action:'inject',amount:-s.mm},end);E.ensureBackstop(s,end);assert.equal(s.orders.some(o=>o.u==='mm'&&o.side==='buy'),false);E.assertState(s);
+ s.orders=[];E.ensureBackstop(s,end+31*60000);assert.equal(s.orders.length,0);E.assertState(s);
 });
