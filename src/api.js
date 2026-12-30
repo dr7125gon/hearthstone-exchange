@@ -21,7 +21,7 @@ export async function handle(req,env,store,{internal=false,now=Date.now()}={}){
     if(path!=='/internal/sync')E.tick(s,now);
     let u=Object.keys(s.accounts).find(k=>s.accounts[k].sessions.some(a=>a.hash===session&&a.exp>now))||null;
     if(path==='/api/state'&&req.method==='GET')return E.view(s,u,now);
-    if(path==='/api/trades'&&req.method==='GET'){let m=url.searchParams.get('month'),arch=m&&s.history.find(a=>a.month===m);let list=arch?arch.tradeLog||[]:s.trades;let k=url.searchParams.get('stock'),uid=url.searchParams.get('player');list=list.filter(t=>(!k||t.k===k)&&(!uid||t.buyer===uid||t.seller===uid));let offset=Math.max(0,Math.min(list.length,Number(url.searchParams.get('offset'))||0));return {total:list.length,trades:list.slice().reverse().slice(offset,offset+100),names:arch?.stockNames||Object.fromEntries(Object.values(s.stocks).map(x=>[x.id,x.name]))};}
+    if(path==='/api/trades'&&req.method==='GET'){let m=url.searchParams.get('month'),arch=m&&s.history.find(a=>a.month===m);let list=arch?arch.tradeLog||[]:s.trades;let k=url.searchParams.get('stock'),uid=url.searchParams.get('player');list=list.filter(t=>(!k||t.k===k)&&(!uid||t.buyer===uid||t.seller===uid));let offset=Math.max(0,Math.min(list.length,Number(url.searchParams.get('offset'))||0));return {total:list.length,trades:list.slice().reverse().slice(offset,offset+100).map(E.publicTrade),names:arch?.stockNames||Object.fromEntries(Object.values(s.stocks).map(x=>[x.id,x.name]))};}
     if(path==='/api/admin/audit'&&req.method==='GET'){E.fail(isAdmin,'需要管理員授權');return {audit:s.audit};}
     if(req.method!=='POST')throw Error('找不到功能');
     if(path==='/internal/sync'){
@@ -36,7 +36,7 @@ export async function handle(req,env,store,{internal=false,now=Date.now()}={}){
     if(path==='/api/logout'){if(u)s.accounts[u].sessions=s.accounts[u].sessions.filter(a=>a.hash!==session);return {ok:true};}
     if(path.startsWith('/api/admin/')){E.fail(isAdmin,'需要管理員授權');if(path==='/api/admin/reset'){E.fail(Object.hasOwn(s.accounts,d.u),'無此帳戶');s.accounts[d.u].hash=codeHash;s.accounts[d.u].sessions=[];E.audit(s,'管理員:重設登入碼',{u:d.u},now);return {code};}E.admin(s,d,now);return {ok:true};}
     E.fail(u,'請先登入');
-    let filled;
+    let filled;let isTrade=['/api/order','/api/short','/api/cover'].includes(path),orderId=isTrade?String(s.seq+1):null;
     switch(path){
       case'/api/propose':E.propose(s,u,String(d.name),now);break;
       case'/api/bid':E.bid(s,u,d,now);break;
@@ -44,12 +44,13 @@ export async function handle(req,env,store,{internal=false,now=Date.now()}={}){
       case'/api/cancel':E.revoke(s,u,String(d.id));break;
       case'/api/condition':E.conditions(s,u,d,now);break;
       case'/api/cancel-condition':{let c=s.conditions.find(c=>c.id===d.id&&c.u===u&&c.status==='waiting');E.fail(c,'無此條件單');c.status='cancelled';break;}
-      case'/api/short':E.short(s,u,d,now);break;
-      case'/api/cover':filled=E.cover(s,u,d.k,d.q,now);break;
+      case'/api/short':filled=E.short(s,u,d,now);break;
+      case'/api/cover':filled=E.cover(s,u,d.k,d.q,now,false,d);break;
       case'/api/margin':E.margin(s,u,d.k,d.amount);break;
       default:throw Error('找不到功能');
     }
     E.tick(s,now);
+    if(isTrade){let actual=s.trades.filter(t=>t.buyOrder===orderId||t.sellOrder===orderId).reduce((a,t)=>a+t.q,0);let remaining=s.orders.find(o=>o.id===orderId)?.q||0;return {ok:true,filled:actual||filled||0,remaining,cancelled:Math.max(0,Number(d.q)-Math.max(actual,filled||0)-remaining)};}
     return {ok:true,filled};
   });
   let headers={};if(token)headers['set-cookie']='session='+token+'; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000'+(url.protocol==='https:'?'; Secure':'');
@@ -58,3 +59,4 @@ export async function handle(req,env,store,{internal=false,now=Date.now()}={}){
  }catch(e){return json({error:e.message||'操作失敗'},400);}
 }
 export async function getSnapshot(url){let r=await fetch(url+'?stock='+Date.now(),{headers:{'cache-control':'no-cache'},signal:AbortSignal.timeout(20000)});if(!r.ok)throw Error('快照 HTTP '+r.status);return await r.json();}
+
