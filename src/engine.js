@@ -46,7 +46,42 @@ function defaultShort(s,u,k,t){let a=s.users[u],z=a.short[k];if(!z)return; // de
 a.cash+=z.collateral+z.proceeds;delete a.short[k];}
 function delist(s,x,t){cancel(s,o=>o.k===x.id);for(let a of s.ipos.filter(a=>a.k===x.id&&a.status==='open')){a.status='cancelled';a.bids=[]}for(let u of Object.keys(s.users)){delete s.users[u].hold[x.id];delete s.users[u].basis?.[x.id];defaultShort(s,u,x.id,t);}for(let c of s.conditions.filter(c=>c.k===x.id&&c.status==='waiting'))c.status='cancelled';x.inventory=0;x.loaned=0;x.status='delisted';x.last=0;audit(s,'下市',{k:x.id},t)}
 export function decodeSnapshot(d){fail(d?.format===1&&d.region==='AP'&&d.mode==='standard'&&!d.sample&&Array.isArray(d.names)&&Array.isArray(d.snapshots),'不是正式 AP 標準快照');let v=d.snapshots.slice().reverse().find(v=>Number.isFinite(Date.parse(v?.end))&&Array.isArray(v.ranks)&&Number.isSafeInteger(v.total)&&v.ranks.length>=Math.min(2000,v.total)&&v.consistency==='boundary_checked_not_atomic'&&!v.partial&&!v.rescue&&!v.stale);fail(v,'沒有完整快照');let end=Date.parse(v.end);let names=v.ranks.slice(0,2000).map(i=>d.names[i]);fail(names.every(n=>typeof n==='string'&&n.length),'排名索引錯誤');return {end,season:d.season,names};}
-export function applySnapshot(s,v,t){fail(v.end<=t+60000&&t-v.end<=30*60000,'快照時間異常或過舊');if(month(v.end)!==s.month||s.source&&v.end<=s.source.end)return false;let counts=new Map();for(let n of v.names)counts.set(n,(counts.get(n)||0)+1);s.candidates=v.names.map((name,i)=>({name,rank:i+1,ambiguous:counts.get(name)>1}));let ranks=new Map(s.candidates.map(c=>[c.name,c.rank]));for(let x of values(s.stocks).filter(x=>['live','ipo'].includes(x.status))){if(counts.get(x.name)>1){x.ambiguous=true;x.missing=0;cancel(s,o=>o.k===x.id);continue;}if(x.ambiguous)continue;if(ranks.has(x.name)){x.rank=ranks.get(x.name);x.missing=0;x.absent=false;}else{x.absent=true;if(s.source&&v.end-s.source.end<=10*60000)x.missing=(x.missing||0)+(v.end-s.source.end);else x.missing=0;if(x.missing>=HOUR)delist(s,x,t);}}s.source={end:v.end,season:v.season};s.sourceError='';return true;}
+// Same-name listings only follow the highest-ranked identified occurrence.
+// A lower homonym is never eligible. Keep the primary's last rank even if absent.
+function sameNameCandidates(s,names){
+ const groups=new Map();names.forEach((name,i)=>{if(!groups.has(name))groups.set(name,[]);groups.get(name).push(i+1);});
+ const tracks=new Map((s.sameNameTracks||[]).map(x=>[x.name,x])), blocked=new Set(), list=[];
+ const activeStocks=values(s.stocks).filter(x=>['live','ipo'].includes(x.status));const priorByName=new Map();for(let c of s.candidates){let n=c.rawName||c.name;if(!priorByName.has(n))priorByName.set(n,[]);priorByName.get(n).push(c);}
+ const near=(a,b)=>Math.abs(a-b)<=Math.max(10,Math.min(60,Math.ceil(b*.12)));
+ for(const [name,rs] of groups){
+  let tr=tracks.get(name);
+  let prior=priorByName.get(name)||[];if(!tr&&rs.length===1&&prior.length<2){list.push({name,rank:rs[0],ambiguous:false});continue;}
+  if(!tr){let old=activeStocks.find(x=>x.name===name)?.rank??s.candidates.find(c=>c.name===name)?.rank??rs[0];tr={name,rank:old,secondary:prior.filter(c=>c.rank!==old).map(c=>c.rank),uncertain:false};tracks.set(name,tr);}
+  let close=rs.filter(r=>near(r,tr.rank)),primary=close.length===1&&close[0]===rs[0]&&!tr.uncertain;
+  // If several occurrences could be the earlier primary, do not guess.
+  if(close.length>1||close.length===1&&close[0]!==rs[0]||primary&&tr.secondary.some(r=>near(rs[0],r))){tr.uncertain=true;primary=false;}
+  if(!primary){
+   // Missing primary and a familiar lower homonym: leave the old stock absent, never transfer it.
+   if(tr.uncertain||!rs.every(r=>tr.secondary.some(old=>near(r,old)))){tr.uncertain=true;blocked.add(name);}
+  }else{tr.rank=rs[0];if(rs.length>1)tr.secondary=rs.slice(1);}
+  for(let i=0;i<rs.length;i++){let rank=rs[i];if(primary&&i===0)list.push({name,rank,ambiguous:false,primary:true,rawName:name});else {let n=primary?i+1:i+2,label=name+'（同名 '+n+'）';while(groups.has(label)||list.some(c=>c.name===label))label=name+'（同名 '+(++n)+'）';list.push({name:label,rawName:name,rank,ambiguous:true,duplicate:true});}}
+ }
+ // Tracks survive out-of-board periods for the entire season.
+ s.sameNameTracks=[...tracks.values()];return {list:list.sort((a,b)=>a.rank-b.rank),blocked,tracks};
+}
+export function applySnapshot(s,v,t){
+ fail(v.end<=t+60000&&t-v.end<=30*60000,'快照時間異常或過舊');
+ if(month(v.end)!==s.month||s.source&&(v.end<s.source.end||v.end===s.source.end&&s.sameNameTracks))return false;
+ let {list,blocked,tracks}=sameNameCandidates(s,v.names);s.candidates=list;
+ let ranks=new Map(list.filter(c=>!c.ambiguous).map(c=>[c.name,c.rank]));
+ for(let x of values(s.stocks).filter(x=>['live','ipo'].includes(x.status))){
+  if(blocked.has(x.name)){x.ambiguous=true;x.missing=0;cancel(s,o=>o.k===x.id);continue;}
+  if(x.ambiguous&&!tracks.has(x.name))continue;
+  if(ranks.has(x.name)){x.ambiguous=false;x.rank=ranks.get(x.name);x.missing=0;x.absent=false;}
+  else{if(x.ambiguous)continue;x.absent=true;if(s.source&&v.end-s.source.end<=10*60000)x.missing=(x.missing||0)+(v.end-s.source.end);else x.missing=0;if(x.missing>=HOUR)delist(s,x,t);}
+ }
+ s.source={end:v.end,season:v.season};s.sourceError='';return true;
+}
 export function expected(s,k,r=null){let x=get(s,k);if(x.status==='delisted')return 0;if(r===null&&(x.absent||x.ambiguous))return 0;let w=weight(r??x.rank);let held=y=>sum(values(s.users).map(a=>a.hold[y.id]||0));let total=sum(values(s.stocks).filter(y=>y.status==='live'||y.status==='ipo').map(y=>held(y)*(y.id===k?w:y.absent||y.ambiguous?0:weight(y.rank))));return total?s.pool*w/total:null;}
 function liquidation(s,u,k){let q=hold(s,u,k),total=0;for(let o of book(s,k,'buy').filter(o=>o.u!==u)){let n=Math.min(q,o.q);total+=n*o.price;q-=n;if(!q)break;}return total;}
 export function assets(s,u){let a=s.users[u];let equity=a.cash,liquid=a.cash;for(let [k,q] of Object.entries(a.hold)){let x=get(s,k);equity+=q*(x.last??mark(s,k));liquid+=liquidation(s,u,k);}for(let [k,z] of Object.entries(a.short)){let net=z.collateral+z.proceeds-z.q*mark(s,k);equity+=net;let q=z.q,cost=0;for(let o of book(s,k,'sell').filter(o=>o.u!==u)){let n=Math.min(q,o.q);cost+=n*o.price;q-=n;if(!q)break;}liquid+=z.collateral+z.proceeds-cost-q*mark(s,k);}return {equity,liquid};}
