@@ -175,3 +175,44 @@ test('profitable cover can leave daily total unchanged when yesterday already in
  s.orders=[];E.order(s,a,{k,side:'sell',type:'limit',q:10,price},midnight);E.cover(s,b,k,10,midnight);let v=E.view(s,b,midnight).users.find(x=>x.id===b);
  assert.equal(v.dailyRealizedPnl,10*(150-price));assert.ok(v.dailyRealizedPnl>0);assert.equal(v.equity,before);assert.equal(v.dailyPnl,before-base);assert.equal(v.unrealizedPnl,0);E.assertState(s);
 });
+
+
+test('same-price reduction retains priority; increasing quantity or changing price gets new order ID',()=>{
+ let {s,a,b,k,end}=listing();let cash=E.available(s,b);
+ E.order(s,b,{k,side:'buy',type:'limit',q:10,price:80},end);let o=s.orders.find(o=>o.u===b),id=o.id;
+ E.order(s,a,{k,side:'buy',type:'limit',q:10,price:80},end);let other=s.orders.find(o=>o.u===a);
+ let r=E.amendOrder(s,b,{id,oldQ:10,oldPrice:80,q:5,price:80},end+1);
+ assert.equal(r.orderId,id);assert.equal(r.retainedPriority,true);assert.equal(E.available(s,b),cash-400);assert.equal(s.orders.find(o=>o.id===id).q,5);
+ r=E.amendOrder(s,b,{id,oldQ:5,oldPrice:80,q:6,price:80},end+2);assert.equal(r.retainedPriority,false);assert.ok(+r.orderId>+other.id);assert.equal(E.available(s,b),cash-480);
+ let r2=E.amendOrder(s,b,{id:r.orderId,oldQ:6,oldPrice:80,q:6,price:81},end+3);assert.notEqual(r2.orderId,r.orderId);assert.equal(E.available(s,b),cash-486);E.assertState(s);
+});
+test('failed or stale order amendment leaves old order and reservations intact',()=>{
+ let {s,a,b,k,end}=listing();s.orders=[];E.order(s,b,{k,side:'buy',type:'limit',q:10,price:80},end);let o=s.orders.find(o=>o.u===b);
+ E.order(s,a,{k,side:'sell',type:'market',q:3},end);let before=structuredClone(s);
+ assert.throws(()=>E.amendOrder(s,b,{id:o.id,oldQ:10,oldPrice:80,q:8,price:81},end),/已部分成交/);assert.deepEqual(s,before);
+ assert.throws(()=>E.amendOrder(s,b,{id:o.id,oldQ:7,oldPrice:80,q:1000000,price:10000},end),/可用資金不足/);assert.deepEqual(s,before);
+ assert.throws(()=>E.amendOrder(s,a,{id:o.id,oldQ:7,oldPrice:80,q:1,price:80},end),/委託已成交或撤銷/);assert.deepEqual(s,before);E.assertState(s);
+});
+test('amend short and cover orders correctly release and reallocate reservations',()=>{
+ let {s,a,b,k,end}=listing(),cash=E.available(s,b);
+ E.short(s,b,{k,q:10,price:150,type:'limit'},end);let o=s.orders.find(o=>o.kind==='short');
+ let r=E.amendOrder(s,b,{id:o.id,oldQ:10,oldPrice:150,q:5,price:160},end);assert.equal(E.available(s,b),cash-800);assert.equal(s.orders.find(o=>o.id===r.orderId).kind,'short');E.assertState(s);
+ E.revoke(s,b,r.orderId);E.short(s,b,{k,q:10},end);E.quote(s,end+300000);
+ E.cover(s,b,k,6,end+300000,false,{type:'limit',price:70});o=s.orders.find(o=>o.kind==='cover');
+ r=E.amendOrder(s,b,{id:o.id,oldQ:6,oldPrice:70,q:3,price:70},end+300001);assert.equal(r.orderId,o.id);assert.equal(s.orders.find(v=>v.id===o.id&&v.kind==='cover').q,3);E.assertState(s);
+ let before=structuredClone(s);assert.throws(()=>E.amendOrder(s,b,{id:o.id,oldQ:3,oldPrice:70,q:11,price:71},end+300002),/可回補股數不足/);assert.deepEqual(s,before);
+ r=E.amendOrder(s,b,{id:o.id,oldQ:3,oldPrice:70,q:7,price:75},end+300003);assert.equal(s.orders.find(o=>o.id===r.orderId).q,7);E.assertState(s);
+});
+test('conditions can amend limit price or remaining quantity only before triggering',()=>{
+ let {s,a,b,k,end}=listing();E.conditions(s,a,{k,side:'buy',type:'limit',q:10,price:80,trigger:'rankup',target:1},end);
+ let c=s.conditions.at(-1);E.amendCondition(s,a,{id:c.id,oldQ:10,oldPrice:80,q:5,price:90},end);assert.equal(c.q,5);assert.equal(c.price,90);assert.equal(c.target,1);
+ assert.throws(()=>E.amendCondition(s,b,{id:c.id,oldQ:5,oldPrice:90,q:2,price:90},end),/已觸發或結束/);
+ E.revokeCondition(s,a,c.id);assert.throws(()=>E.amendCondition(s,a,{id:c.id,oldQ:5,oldPrice:90,q:4,price:80},end),/已觸發或結束/);E.assertState(s);
+});
+test('amending an already partially filled order does not count old fills as new trades in API result',async()=>{
+ let {s,a,b,k,end}=listing();s.orders=[];E.order(s,b,{k,side:'buy',type:'limit',q:10,price:80},end);let o=s.orders.find(o=>o.u===b);E.order(s,a,{k,side:'sell',type:'market',q:3},end);
+ const {handle}=await import('../src/api.js');let token='abcd1234',hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(token))),x=>x.toString(16).padStart(2,'0')).join('');
+ s.accounts[b].sessions.push({hash,exp:end+E.HOUR});let store={transact(fn){let clone=structuredClone(s),res=fn(clone);E.assertState(clone);s=clone;return res;}};
+ let r=await handle(new Request('https://test.invalid/api/amend',{method:'POST',headers:{Cookie:'session='+token,'Content-Type':'application/json'},body:JSON.stringify({id:o.id,oldQ:7,oldPrice:80,q:4,price:80})}),{},store,{now:end});
+ assert.equal(r.status,200);assert.deepEqual(await r.json(),{ok:true,filled:0,remaining:4,cancelled:0,retainedPriority:true});E.assertState(s);
+});
