@@ -15,3 +15,28 @@ test('random trading with 20 players and 12 stocks retains invariants',()=>{let 
 test('latest incomplete snapshot falls back to last complete snapshot',()=>{const names=Array.from({length:2000},(_,i)=>'P'+i),end=new Date(t).toISOString();const d={format:1,region:'AP',mode:'standard',sample:false,season:158,names,snapshots:[{end,total:2001,ranks:names.map((_,i)=>i),consistency:'boundary_checked_not_atomic'},{end:new Date(t+300000).toISOString(),total:2001,ranks:[0,1],consistency:'prefix_double_checked_not_atomic'}]};let snap=E.decodeSnapshot(d);assert.equal(snap.names.length,2000);assert.equal(snap.end,t);assert.throws(()=>E.decodeSnapshot({...d,snapshots:d.snapshots.slice(-1)}));});
 test('admin early-list unbid IPO, preserves currency and stock supply',()=>{let {s,a,names}=setup();let i=E.propose(s,a,'P1',t),j=E.propose(s,a,'P2',t);E.bid(s,a,{id:j.id,price:10000,q:1},t);let cash=s.issued,pool=s.pool;assert.throws(()=>E.admin(s,{action:'early-list',k:j.k},t));E.admin(s,{action:'early-list',k:i.k},t);assert.equal(s.stocks[i.k].status,'live');assert.equal(s.stocks[i.k].inventory,10000);assert.equal(s.stocks[i.k].last,null);assert.equal(s.stocks[j.k].status,'ipo');assert.equal(s.issued,cash);assert.equal(s.pool,pool);E.assertState(s)});
 test('only the identified leading homonym can IPO; later names cannot inherit it',()=>{let {s,a,names}=setup();let ranked=names.slice();ranked[1]='Rex';ranked[175]='Rex';E.applySnapshot(s,{end:t+300000,season:158,names:ranked},t+300000);let rex=s.candidates.filter(c=>c.rawName==='Rex');assert.equal(rex.length,2);assert.equal(rex[0].name,'Rex');assert.equal(rex[0].ambiguous,false);assert.equal(rex[1].ambiguous,true);assert.throws(()=>E.propose(s,a,rex[1].name,t+300000));let ipo=E.propose(s,a,'Rex',t+300000);ranked[1]='P2';E.applySnapshot(s,{end:t+600000,season:158,names:ranked},t+600000);assert.equal(s.stocks[ipo.k].rank,2);assert.equal(s.stocks[ipo.k].absent,true);assert.equal(s.candidates.find(c=>c.rawName==='Rex').ambiguous,true);ranked[1]='Rex';E.applySnapshot(s,{end:t+900000,season:158,names:ranked},t+900000);assert.equal(s.stocks[ipo.k].absent,false);E.assertState(s)});
+
+test('settlement cap applies to hypothetical ranks and actual awards; unused pool returns to maker',()=>{
+ let {s,a,b,k,names}=listing();let c=E.cutoff(s.month),cash=s.users[a].cash,other=s.users[b].cash,pool=s.pool,mm=s.mm;
+ assert.equal(E.expected(s,k,1),4500);assert.ok(Math.abs(E.expected(s,k,14)-4500/Math.sqrt(14))<1e-9);
+ let price=E.expected(s,k);assert.equal(price,150);E.applySnapshot(s,{end:c-300000,season:158,names},c-300000);E.settle(s,c);
+ assert.equal(s.history[0].rates[k],price);assert.equal(s.users[a].cash,cash+15000);assert.equal(s.users[b].cash,other);assert.equal(s.mm,mm+pool-15000);E.assertState(s);
+});
+test('settlement cap never overspends scarce pool; fractional payout goes only to holders',()=>{
+ let {s,a,b,k,names,end}=listing();E.admin(s,{action:'pool',amount:1-s.pool},end);let c=E.cutoff(s.month),cash=s.users[a].cash,other=s.users[b].cash;
+ assert.ok(Math.abs(E.expected(s,k)-.01)<1e-12);E.applySnapshot(s,{end:c-300000,season:158,names},c-300000);E.settle(s,c);
+ assert.equal(s.users[a].cash,cash+1);assert.equal(s.users[b].cash,other);E.assertState(s);
+});
+test('final day maker converges gradually, preserves player orders and does not fake trades',()=>{
+ let {s,a,b,k,names,end}=listing();let c=E.cutoff(s.month),start=c-24*E.HOUR,mid=c-12*E.HOUR,near=c-300000;
+ let normal=E.mark(s,k,start);assert.equal(E.convergence(s,start),0);assert.equal(E.mark(s,k,mid),Math.round((normal+E.expected(s,k))/2));assert.equal(E.mark(s,k,c),Math.round(E.expected(s,k)));
+ E.order(s,b,{k,side:'buy',type:'limit',q:1,price:1},end);let history=s.trades.length,order=s.orders.find(o=>o.u===b);
+ E.applySnapshot(s,{end:near,season:158,names},near);E.quote(s,near);
+ assert.equal(s.trades.length,history);assert.ok(s.orders.some(o=>o.id===order.id));let v=E.view(s,b,near);assert.ok(v.convergence>.99);assert.equal(v.settlementCap,1500);assert.ok(Math.abs(v.stocks[0].book.sell[0].price-E.expected(s,k))<5);E.assertState(s);
+});
+test('with no player holdings expected price is capped and a short still owes the same settlement rate',()=>{
+ let {s,a,b,names}=setup();let i=E.propose(s,a,'P1',t);let end=t+1800000;E.applySnapshot(s,{end,season:158,names},end);E.tick(s,end);assert.equal(E.expected(s,i.k),4500);
+ E.short(s,b,{k:i.k,q:1},end);let z=s.users[b].short[i.k],cash=s.users[b].cash,c=E.cutoff(s.month);
+ assert.equal(E.expected(s,i.k),4500);E.applySnapshot(s,{end:c-300000,season:158,names},c-300000);E.settle(s,c);
+ assert.equal(s.history[0].rates[i.k],4500);assert.equal(s.users[b].cash,cash+z.collateral+z.proceeds-4500);E.assertState(s);
+});
