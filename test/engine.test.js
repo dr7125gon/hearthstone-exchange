@@ -89,3 +89,33 @@ test('trade API reports resting, filled and cancelled shares for visible notific
  s.orders=s.orders.filter(o=>!(o.u==='mm'&&o.k===k&&o.side==='sell'));
  r=await post('cover',{k,q:2,type:'market'});assert.equal(r.status,200);assert.deepEqual(await r.json(),{ok:true,filled:0,remaining:0,cancelled:2});E.assertState(s);
 });
+
+
+test('long sale records realized profit from weighted average and opening buy has no realized profit',()=>{
+ let {s,a,b,k,end}=listing();s.orders=[];
+ E.order(s,a,{k,side:'sell',type:'limit',q:10,price:150},end);E.order(s,b,{k,side:'buy',type:'market',q:10},end);
+ let trade=s.trades.at(-1);assert.equal(trade.sellerPnl,500);assert.equal(trade.buyerPnl,null);assert.equal(s.users[b].basis[k],150);E.assertState(s);
+ E.order(s,b,{k,side:'sell',type:'limit',q:5,price:120},end);E.order(s,a,{k,side:'buy',type:'market',q:5},end);
+ assert.equal(s.trades.at(-1).sellerPnl,-150);assert.equal(s.trades.at(-1).buyerPnl,null);E.assertState(s);
+});
+test('short opening records no realized P&L, cover uses allocated actual proceeds not collateral',()=>{
+ let {s,a,b,k,end}=listing();E.short(s,b,{k,q:10},end);assert.equal(s.trades.at(-1).sellerPnl,null);
+ let z={...s.users[b].short[k]};s.orders=[];E.order(s,a,{k,side:'sell',type:'limit',q:4,price:80},end);E.cover(s,b,k,4,end);
+ let trade=s.trades.at(-1);assert.equal(trade.buyerPnl,Math.floor(z.proceeds*4/10)-320);assert.equal(trade.sellerPnl,(80-100)*4);E.assertState(s);
+});
+test('legacy fills recover average-cost profit, distinguish estimated short and missing cost, preserve exact recorded values',()=>{
+ let trades=[
+ {k:'x',buyer:'a',seller:'mm',q:10,price:100,kind:'IPO'},
+ {k:'x',buyer:'b',seller:'a',q:5,price:130,kind:'trade'},
+ {k:'x',buyer:'mm',seller:'a',q:1,price:80,kind:'trade',sellerPnl:-20,buyerPnl:null},
+ {k:'x',buyer:'mm',seller:'c',q:10,price:120,kind:'short'},
+ {k:'x',buyer:'c',seller:'mm',q:4,price:100,kind:'cover'},
+ {k:'x',buyer:'mm',seller:'d',q:1,price:200,kind:'trade'}];
+ E.backfillTradePnl(trades);assert.equal(trades[1].sellerPnl,150);assert.equal(trades[2].sellerPnl,-20);assert.equal(trades[4].buyerPnl,80);assert.equal(trades[4].buyerPnlEstimated,true);assert.equal(trades[5].sellerPnl,null);
+});
+test('waiting condition may be revoked only by its owner, cannot trigger after cancellation',()=>{
+ let {s,a,b,k,end}=listing();E.conditions(s,a,{k,side:'buy',type:'limit',q:1,price:1,trigger:'rankup',target:1},end);
+ let c=s.conditions.at(-1);assert.throws(()=>E.revokeCondition(s,b,c.id),/無此條件單/);E.revokeCondition(s,a,c.id);
+ assert.equal(c.status,'cancelled');assert.throws(()=>E.revokeCondition(s,a,c.id),/已觸發或結束/);
+ c.target=200;E.tick(s,end);assert.equal(c.status,'cancelled');assert.equal(s.orders.some(o=>o.u===a&&o.price===1),false);E.assertState(s);
+});
