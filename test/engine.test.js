@@ -119,3 +119,18 @@ test('waiting condition may be revoked only by its owner, cannot trigger after c
  assert.equal(c.status,'cancelled');assert.throws(()=>E.revokeCondition(s,a,c.id),/已觸發或結束/);
  c.target=200;E.tick(s,end);assert.equal(c.status,'cancelled');assert.equal(s.orders.some(o=>o.u===a&&o.price===1),false);E.assertState(s);
 });
+
+
+test('unrealized profit uses portfolio valuations, excludes short collateral and disappears on closing',()=>{
+ let {s,a,b,k,end}=listing();assert.equal(E.assets(s,b,end).unrealizedPnl,0);
+ s.orders=[];E.order(s,a,{k,side:'sell',type:'limit',q:10,price:150},end);E.order(s,b,{k,side:'buy',type:'market',q:10},end);
+ let long=E.assets(s,a,end);assert.equal(long.longPnl[k].pnl,4500);assert.equal(long.unrealizedPnl,4500);assert.equal(E.assets(s,b,end).longPnl[k].pnl,0);
+ E.quote(s,end+300000);E.short(s,b,{k,q:5},end+300000);
+ let z=s.users[b].short[k],v=E.assets(s,b,end+300000);assert.equal(v.shortPnl[k].pnl,z.proceeds-z.q*E.mark(s,k,end+300000));assert.equal(v.unrealizedPnl,v.longPnl[k].pnl+v.shortPnl[k].pnl);
+ let before=v.unrealizedPnl;E.margin(s,b,k,100);assert.equal(E.assets(s,b,end+300000).unrealizedPnl,before);
+ s.orders=[];E.order(s,a,{k,side:'sell',type:'limit',q:5,price:80},end+300000);E.cover(s,b,k,5,end+300000);
+ let closed=E.assets(s,b,end+300000);assert.equal(closed.shortPnl[k],undefined);assert.equal(closed.unrealizedPnl,closed.longPnl[k].pnl);E.assertState(s);
+});
+test('missing historical long cost is displayed as unknown instead of fake profit',()=>{
+ let {s,a,k,end}=listing();delete s.users[a].basis[k];let v=E.assets(s,a,end);assert.equal(v.longPnl[k].pnl,null);assert.equal(v.unrealizedPnl,null);
+});
