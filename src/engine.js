@@ -92,6 +92,23 @@ function route(s,o,t,market=false){
  return filled;
 }
 export function order(s,u,d,t){tradable(s,d.k,t);p(s,u);const side=d.side;fail(side==='buy'||side==='sell','買賣方向不合法');let q=int(d.q,1,1000000),market=d.type==='market';let price=market?0:int(d.price,1,1e8);if(side==='buy'&&!market)fail(available(s,u)>=q*price,'可用資金不足');if(side==='sell')fail(hold(s,u,d.k)-lockedShares(s,u,d.k)>=q,'可用股票不足');return route(s,{id:id(s),u,k:d.k,side,q,price,t},t,market)}
+// Reduce-only modifications retain time priority. Any price change or quantity increase
+// is a new order, atomically replacing the previous one only if validation succeeds.
+export function amendOrder(s,u,d,t){
+ let o=active(s).find(o=>o.u===u&&o.id===String(d.id));fail(o,'委託已成交或撤銷，請重新整理');
+ fail(o.q===Number(d.oldQ)&&o.price===Number(d.oldPrice),'委託已部分成交或修改，請重新開啟改單視窗');
+ tradable(s,o.k,t);p(s,u);
+ let q=int(d.q,1,o.kind==='short'?10000:1000000),price=int(d.price,1,1e8);
+ if(price===o.price&&q<=o.q){
+  if(q<o.q){Object.assign(o,sliced(o,o.q-q));o.amendedAt=t;}
+  return {orderId:o.id,filled:0,retainedPriority:true};
+ }
+ const next=structuredClone(s);revoke(next,u,o.id);
+ const orderId=String(next.seq+1),data={k:o.k,side:o.side,type:'limit',q,price};
+ const filled=o.kind==='short'?short(next,u,data,t):o.kind==='cover'?cover(next,u,o.k,q,t,false,data):order(next,u,data,t);
+ assertState(next);Object.assign(s,next);
+ return {orderId,filled,retainedPriority:false};
+}
 export function revoke(s,u,oid){fail(s.orders.some(o=>o.u===u&&o.id===oid),'無此委託');cancel(s,o=>o.u===u&&o.id===oid)}
 export function propose(s,u,name,t){eligible(s,t);p(s,u);const c=s.candidates.find(c=>c.name===name);fail(c&&!c.ambiguous&&s.source&&t-s.source.end<30*60000,'無最新有效排名或同名');let previous=values(s.stocks).filter(x=>x.name===name);fail(!previous.some(x=>x.status==='live'||x.status==='ipo'),'已有上市股票');fail(c.rank<=(previous.length?500:200),'不符上市資格');fail(t+(s.month===TEST_MONTH?30:120)*60000<=cutoff(s.month)-HOUR,'停止申請 IPO');let a=s.ipos.find(i=>i.name===name&&i.status==='pending');if(!a){a={id:id(s),name,status:'pending',votes:[],bids:[]};s.ipos.push(a)}if(!a.votes.includes(u))a.votes.push(u);if(a.votes.length>=(s.month===TEST_MONTH?1:2)){a.status='open';a.end=t+(s.month===TEST_MONTH?30:120)*60000;a.rank=c.rank;a.floor=ref(c.rank);a.k=id(s);s.stocks[a.k]={id:a.k,name,rank:c.rank,status:'ipo',inventory:10000,supply:10000,loaned:0,initialInventory:10000,anchor:1,last:null,volume:0};}return a}
 export function bid(s,u,d,t){eligible(s,t);p(s,u);let a=s.ipos.find(i=>i.id===d.id&&i.status==='open');fail(a&&t<a.end,'認購已結束');a.bids=a.bids.filter(b=>b.u!==u);if(Number(d.q)===0)return;let q=int(d.q,1,5000),price=int(d.price,a.floor,1e8);fail(available(s,u)>=q*price,'可用資金不足');a.bids.push({u,q,price,t});}
@@ -125,6 +142,14 @@ export function cover(s,u,k,q,t,forced=false,d={}){
  return route(s,o,t,market);
 }
 export function conditions(s,u,d,t){tradable(s,d.k,t);p(s,u);fail(['above','below','rankup','rankdown'].includes(d.trigger),'無效條件');fail(['buy','sell','short','cover'].includes(d.side),'無效方向');let c={id:id(s),u,k:d.k,side:d.side,type:d.type==='market'?'market':'limit',q:int(d.q),price:d.type==='market'?0:int(d.price),trigger:d.trigger,target:int(d.target),status:'waiting',t};s.conditions.push(c);}
+export function amendCondition(s,u,d,t){
+ let c=s.conditions.find(c=>c.id===String(d.id)&&c.u===u);
+ fail(c&&c.status==='waiting','條件單已觸發或結束，請重新整理');
+ fail(c.q===Number(d.oldQ)&&c.price===Number(d.oldPrice),'條件單已修改，請重新開啟改單視窗');
+ tradable(s,c.k,t);p(s,u);
+ let q=int(d.q,1,c.side==='short'?10000:1000000),price=c.type==='market'?0:int(d.price,1,1e8);
+ c.q=q;c.price=price;c.amendedAt=t;
+}
 export function revokeCondition(s,u,oid){let c=s.conditions.find(c=>c.id===String(oid)&&c.u===u);fail(c,'無此條件單');fail(c.status==='waiting','條件單已觸發或結束；未成交部分請至一般委託撤單');c.status='cancelled';}
 function runConditions(s,t){for(let c of s.conditions.filter(c=>c.status==='waiting')){let x=get(s,c.k);if(x.status!=='live'||x.ambiguous||x.halt)continue;if(c.trigger.startsWith('rank')&&(!s.source||t-s.source.end>30*60000||x.absent))continue;let hit=c.trigger==='above'?x.last!==null&&x.last>=c.target:c.trigger==='below'?x.last!==null&&x.last<=c.target:c.trigger==='rankup'?x.rank&&x.rank<=c.target:x.rank>c.target;if(hit){try{let filled=c.side==='short'?short(s,c.u,c,t):c.side==='cover'?cover(s,c.u,c.k,c.q,t,false,c):order(s,c.u,c,t);let actual=s.conditions.find(v=>v.id===c.id)||c;actual.status=c.type==='market'&&!filled?'failed':'sent';if(actual.status==='failed')actual.error='無可成交委託'}catch(e){c.status='failed';c.error=e.message}}}}
 function defaultShort(s,u,k,t){let a=s.users[u],z=a.short[k];if(!z)return; // delisting: borrow closes with zero claim; no shares returned because issued shares are void.
@@ -284,6 +309,7 @@ export function todayRealized(s,t){
 }
 export function view(s,u,t){let accounts=Object.fromEntries(Object.entries(s.accounts).map(([id,a])=>[id,a.name]));accounts.mm='造市商';let closes=previousCloses(s,t),realized=todayRealized(s,t);let stocks=values(s.stocks).map(x=>({...x,...dailyPriceChange(x,closes.get(x.id)),...dailyRankChange(s,x,t),reference:mark(s,x.id,t),expected:expected(s,x.id),book:Object.fromEntries(['buy','sell'].map(side=>{let levels={};for(let o of book(s,x.id,side))levels[o.price]=(levels[o.price]||0)+o.q;return [side,Object.entries(levels).map(([price,q])=>({price:+price,q})).sort((a,b)=>side==='buy'?b.price-a.price:a.price-b.price).slice(0,20)]}))}));let users=Object.entries(s.users).map(([id,a])=>{let value=assets(s,id,t),base=a.daily?.base??value.equity;return {id,name:accounts[id],...a,...value,dailyPnl:value.equity-base,dailyBase:base,dailyRealizedPnl:realized.get(id)?.missing?null:realized.get(id)?.total??0,available:available(s,id)}}).sort((a,b)=>b.equity-a.equity);return {month:s.month,cutoff:cutoff(s.month),test:s.month===TEST_MONTH,paused:s.paused,settled:s.settled,source:s.source,error:s.sourceError,mm:s.mm,pool:s.pool,issued:s.issued,accounts,stocks,candidates:s.candidates.filter(c=>c.rank<=500),ipos:s.ipos.map(a=>({...a,bids:undefined,myBid:a.bids.find(b=>b.u===u),demand:sum(a.bids.map(b=>b.q))})),users,u,orders:u?s.orders.filter(o=>o.u===u):[],conditions:u?s.conditions.filter(c=>c.u===u):[],trades:s.trades.slice(-200).reverse().map(publicTrade),myTrades:u?s.trades.filter(t=>t.buyer===u||t.seller===u).slice(-100).reverse().map(publicTrade):[],history:s.history.map(({tradeLog,stockNames,...m})=>m),now:t,settlementCap:SETTLEMENT_CAP,convergence:convergence(s,t),settings:s.settings};}
 export function admin(s,d,t){switch(d.action){case'inject':{let n=int(d.amount,-1e10,1e10);fail(s.mm+n>=0,'資金不足');cancel(s,o=>o.u==='mm');s.mm+=n;s.issued+=n;break}case'pool':{let n=int(d.amount,-1e10,1e10);fail(s.pool+n>=0,'資金不足');s.pool+=n;s.issued+=n;break}case'pause':s.paused=!!d.value;cancel(s,o=>o.u==='mm');break;case'halt':{let x=get(s,d.k);x.halt=!!d.value;cancel(s,o=>o.k===d.k);break}case'resolve':{let x=get(s,d.k);let c=s.candidates.find(c=>c.name===String(d.name)&&!c.ambiguous);fail(c,'新名稱不存在或同名');fail(!values(s.stocks).some(y=>y.id!==x.id&&y.name===c.name&&['live','ipo'].includes(y.status)),'已有相同標的');x.name=c.name;x.rank=c.rank;x.ambiguous=false;x.absent=false;x.missing=0;break}case'shares':{let x=get(s,d.k),n=int(d.amount,-1000000,1000000);cancel(s,o=>o.k===d.k&&o.u==='mm');fail(x.inventory+n>=borrowReserved(s,x.id)&&x.supply+n>0,'庫存不足或已有借券委託');x.inventory+=n;x.supply+=n;x.initialInventory+=n;break}case'settings':s.settings={spread:int(d.spread,1,30)/100,lot:int(d.lot,1,10000),depth:5,sensitivity:int(d.sensitivity,1,500)/100};break;case'early-list':{eligible(s,t);fail(s.source&&t-s.source.end<30*60000,'沒有最新完整快照');let keys=Array.isArray(d.keys)?[...new Set(d.keys.map(String))]:[String(d.k)];fail(keys.length>0&&keys.length<=20,'請選擇股票');let opened=[];for(let k of keys){let x=get(s,k);if(x.status==='live')continue;let a=s.ipos.find(a=>a.k===k&&a.status==='open');fail(a&&x.status==='ipo'&&!x.ambiguous&&!x.absent,'股票不在有效認購中');fail(!a.bids.length,'已有認購單，不可直接提前上市');opened.push(a);}for(let a of opened){a.end=t;ipoClose(s,a,t);}if(opened.length)quote(s,t,opened.map(a=>a.k));break;}case'quote':quote(s,t);break;case'settle':tick(s,t,{force:true});break;default:throw Error('未知管理操作')}audit(s,'管理員:'+d.action,{...d},t);}
+
 
 
 
