@@ -134,3 +134,19 @@ test('unrealized profit uses portfolio valuations, excludes short collateral and
 test('missing historical long cost is displayed as unknown instead of fake profit',()=>{
  let {s,a,k,end}=listing();delete s.users[a].basis[k];let v=E.assets(s,a,end);assert.equal(v.longPnl[k].pnl,null);assert.equal(v.unrealizedPnl,null);
 });
+
+
+test('stock change uses last trade before Taipei midnight, not maker quote or first same-day trade',()=>{
+ let {s,a,b,k,end}=listing(),midnight=Date.parse('2026-12-31T00:00:00+08:00');
+ let current=E.view(s,a,end).stocks.find(x=>x.id===k);assert.equal(current.previousClose,null);assert.equal(current.dailyChange,null);
+ s.orders=[];E.order(s,a,{k,side:'sell',type:'limit',q:1,price:120},midnight-1000);E.order(s,b,{k,side:'buy',type:'market',q:1},midnight-1000);
+ let flat=E.view(s,a,midnight).stocks.find(x=>x.id===k);assert.equal(flat.previousClose,120);assert.equal(flat.dailyChange,0);
+ E.order(s,a,{k,side:'sell',type:'limit',q:1,price:150},midnight);E.order(s,b,{k,side:'buy',type:'market',q:1},midnight);
+ let up=E.view(s,a,midnight).stocks.find(x=>x.id===k);assert.equal(up.previousClose,120);assert.equal(up.dailyChange,30);assert.equal(up.dailyChangePct,25);
+ E.order(s,a,{k,side:'sell',type:'limit',q:1,price:90},midnight+1000);E.order(s,b,{k,side:'buy',type:'market',q:1},midnight+1000);
+ let down=E.view(s,a,midnight+1000).stocks.find(x=>x.id===k);assert.equal(down.dailyChange,-30);assert.equal(down.dailyChangePct,-25);E.assertState(s);
+});
+test('no actual previous trade means no daily price movement, older actual closing carries across quiet days',()=>{
+ let {s,a,k,end}=listing(),later=end+3*24*E.HOUR;
+ assert.equal(E.previousCloses(s,later).get(k),100);assert.deepEqual(E.dailyPriceChange({last:null},undefined),{previousClose:null,dailyChange:null,dailyChangePct:null});
+});
