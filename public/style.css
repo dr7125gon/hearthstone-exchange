@@ -2,3 +2,6 @@
 
 
 #alert{position:fixed;z-index:20;top:16px;left:50%;transform:translateX(-50%);width:min(600px,calc(100vw - 28px));margin:0;padding:16px 48px 16px 20px;font-size:16px;font-weight:700;box-shadow:0 12px 40px #000b;border-width:2px;overflow-wrap:anywhere}#alert[data-kind="success"]{background:#143b32;border-color:var(--green);color:#baffeb}#alert[data-kind="error"]{background:#4a202a;border-color:var(--red);color:#ffb8bd}#alert[data-kind="pending"]{background:#3e3422;border-color:var(--gold);color:#ffe0a3}#alertclose{position:absolute;right:8px;top:8px;background:transparent;border:0;font-size:22px;padding:2px 9px}#alert[hidden]{display:none}.triple{grid-template-columns:repeat(auto-fit,minmax(140px,1fr))}
+
+
+.price-up{color:#ff646e;font-weight:700}.price-down{color:#32d69a;font-weight:700}.price-flat{color:var(--text);font-weight:600}.price-change{white-space:nowrap;font-variant-numeric:tabular-nums}.price-change small{color:inherit;font-size:inherit;font-weight:inherit}
