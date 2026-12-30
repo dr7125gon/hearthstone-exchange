@@ -43,7 +43,7 @@ export async function handle(req,env,store,{internal=false,now=Date.now()}={}){
       case'/api/order':filled=E.order(s,u,d,now);break;
       case'/api/cancel':E.revoke(s,u,String(d.id));break;
       case'/api/condition':E.conditions(s,u,d,now);break;
-      case'/api/cancel-condition':{let c=s.conditions.find(c=>c.id===d.id&&c.u===u&&c.status==='waiting');E.fail(c,'無此條件單');c.status='cancelled';break;}
+      case'/api/cancel-condition':E.revokeCondition(s,u,d.id);break;
       case'/api/short':filled=E.short(s,u,d,now);break;
       case'/api/cover':filled=E.cover(s,u,d.k,d.q,now,false,d);break;
       case'/api/margin':E.margin(s,u,d.k,d.amount);break;
@@ -59,4 +59,5 @@ export async function handle(req,env,store,{internal=false,now=Date.now()}={}){
  }catch(e){return json({error:e.message||'操作失敗'},400);}
 }
 export async function getSnapshot(url){let r=await fetch(url+'?stock='+Date.now(),{headers:{'cache-control':'no-cache'},signal:AbortSignal.timeout(20000)});if(!r.ok)throw Error('快照 HTTP '+r.status);return await r.json();}
+
 
