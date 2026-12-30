@@ -216,3 +216,25 @@ test('amending an already partially filled order does not count old fills as new
  let r=await handle(new Request('https://test.invalid/api/amend',{method:'POST',headers:{Cookie:'session='+token,'Content-Type':'application/json'},body:JSON.stringify({id:o.id,oldQ:7,oldPrice:80,q:4,price:80})}),{},store,{now:end});
  assert.equal(r.status,200);assert.deepEqual(await r.json(),{ok:true,filled:0,remaining:4,cancelled:0,retainedPriority:true});E.assertState(s);
 });
+
+
+test('new maker quote targets 1050 shares per side and tighter price ladder without new currency',()=>{
+ let {s,k,end}=listing(),issued=s.issued;E.quote(s,end);
+ let orders=s.orders.filter(o=>o.u==='mm'&&o.k===k);
+ assert.equal(s.settings.lot,70);assert.equal(s.settings.spread,.018);assert.equal(s.settings.levelSpacing,.02);
+ assert.equal(orders.filter(o=>o.side==='buy').reduce((n,o)=>n+o.q,0),1050);
+ assert.equal(orders.filter(o=>o.side==='sell').reduce((n,o)=>n+o.q,0),1050);
+ assert.equal(s.issued,issued);E.assertState(s);
+});
+test('scarce maker cash is proportionally allocated across stocks instead of exhausted by top rank',()=>{
+ let {s,a,names}=setup();let i=E.propose(s,a,'P1',t),j=E.propose(s,a,'P2',t);E.admin(s,{action:'early-list',keys:[i.k,j.k]},t);
+ E.admin(s,{action:'inject',amount:100000-s.mm},t);let issued=s.issued;E.quote(s,t);
+ let counts=[i.k,j.k].map(k=>s.orders.filter(o=>o.u==='mm'&&o.k===k&&o.side==='buy').reduce((n,o)=>n+o.q,0));
+ assert.ok(counts.every(n=>n>0));assert.ok(Math.abs(counts[0]-counts[1])<=1);assert.equal(s.issued,issued);E.assertState(s);
+});
+test('legacy default quote settings upgrade once without overwriting custom sensitivity or custom lot',()=>{
+ let {s}=setup();delete s.quotePolicyVersion;s.settings={spread:.02,depth:5,lot:50,sensitivity:1.5};s.lastQuote=123;E.upgradeQuoteSettings(s);
+ assert.deepEqual(s.settings,{spread:.018,depth:5,lot:70,sensitivity:1.5,levelSpacing:.02});assert.equal(s.lastQuote,0);
+ s.settings.lot=80;E.upgradeQuoteSettings(s);assert.equal(s.settings.lot,80);
+ let other=E.fresh(t);delete other.quotePolicyVersion;other.settings={spread:.04,depth:5,lot:125,sensitivity:2};E.upgradeQuoteSettings(other);assert.equal(other.settings.spread,.04);assert.equal(other.settings.lot,125);
+});
