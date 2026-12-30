@@ -1,5 +1,7 @@
 export const MILLION=1000000, STEP=300000, HOUR=3600000, TEST_MONTH='2026-12', SETTLEMENT_CAP=1500;
 export const month=t=>new Date(t+8*HOUR).toISOString().slice(0,7);
+export const taipeiDay=t=>new Date(t+8*HOUR).toISOString().slice(0,10);
+export const dayStart=t=>Math.floor((t+8*HOUR)/(24*HOUR))*24*HOUR-8*HOUR;
 export const cutoff=m=>Date.parse(m+'-01T00:00:00+08:00')+new Date(Date.UTC(+m.slice(0,4),+m.slice(5),0)).getUTCDate()*24*HOUR;
 export const weight=r=>r>0?(r<=50?3:1)/Math.sqrt(r):0;
 export const ref=r=>Math.max(1,Math.round(1000*weight(r)));
@@ -12,7 +14,7 @@ const owns=(o,k)=>Object.hasOwn(o,k);
 export function fresh(t=Date.now()){return {version:1,month:month(t),seq:0,accounts:{},users:{},stocks:{},candidates:[],orders:[],ipos:[],trades:[],conditions:[],history:[],audit:[],mm:0,pool:0,issued:0,paused:false,source:null,sourceError:'尚無快照',settled:false,settings:{spread:.02,depth:5,lot:50,sensitivity:2},lastQuote:0};}
 export function audit(s,action,details,t){s.audit.push({t,action,details});}
 function credit(s,u){s.users[u]={cash:MILLION,hold:{},basis:{},short:{},bankrupt:false};s.mm+=MILLION;s.pool+=MILLION;s.issued+=3*MILLION;}
-export function addAccount(s,name,hash,t){name=String(name).trim();fail(/^[\p{L}\p{N}_-]{2,24}$/u.test(name),'帳號限 2–24 字（文字、數字、底線、連字號）');fail(!values(s.accounts).some(a=>a.name.toLowerCase()===name.toLowerCase()),'帳號已存在');fail(!s.settled&&t<cutoff(s.month),'市場已休市');const u=id(s);s.accounts[u]={name,hash,sessions:[]};credit(s,u);s.users[u].daily={date:new Date(t+8*HOUR).toISOString().slice(0,10),base:MILLION,last:MILLION,history:[]};audit(s,'註冊',{u,issued:3*MILLION},t);return u}
+export function addAccount(s,name,hash,t){name=String(name).trim();fail(/^[\p{L}\p{N}_-]{2,24}$/u.test(name),'帳號限 2–24 字（文字、數字、底線、連字號）');fail(!values(s.accounts).some(a=>a.name.toLowerCase()===name.toLowerCase()),'帳號已存在');fail(!s.settled&&t<cutoff(s.month),'市場已休市');const u=id(s);s.accounts[u]={name,hash,sessions:[]};credit(s,u);s.users[u].daily={date:new Date(t+8*HOUR).toISOString().slice(0,10),base:MILLION,baseTime:t,last:MILLION,lastTime:t,history:[]};audit(s,'註冊',{u,issued:3*MILLION},t);return u}
 const p=(s,u)=>{const x=owns(s.users,u)&&s.users[u];fail(x&&!x.bankrupt,'帳戶無交易資格');return x};
 const get=(s,k)=>{const x=owns(s.stocks,k)&&s.stocks[k];fail(x,'股票不存在');return x};
 const hold=(s,u,k)=>u==='mm'?get(s,k).inventory:(s.users[u]?.hold[k]||0);
@@ -128,7 +130,35 @@ function runConditions(s,t){for(let c of s.conditions.filter(c=>c.status==='wait
 function defaultShort(s,u,k,t){let a=s.users[u],z=a.short[k];if(!z)return; // delisting: borrow closes with zero claim; no shares returned because issued shares are void.
 a.cash+=z.collateral+z.proceeds;delete a.short[k];}
 function delist(s,x,t){cancel(s,o=>o.k===x.id);for(let a of s.ipos.filter(a=>a.k===x.id&&a.status==='open')){a.status='cancelled';a.bids=[]}for(let u of Object.keys(s.users)){delete s.users[u].hold[x.id];delete s.users[u].basis?.[x.id];defaultShort(s,u,x.id,t);}for(let c of s.conditions.filter(c=>c.k===x.id&&c.status==='waiting'))c.status='cancelled';x.inventory=0;x.loaned=0;x.status='delisted';x.last=0;audit(s,'下市',{k:x.id},t)}
-export function decodeSnapshot(d){fail(d?.format===1&&d.region==='AP'&&d.mode==='standard'&&!d.sample&&Array.isArray(d.names)&&Array.isArray(d.snapshots),'不是正式 AP 標準快照');let v=d.snapshots.slice().reverse().find(v=>Number.isFinite(Date.parse(v?.end))&&Array.isArray(v.ranks)&&Number.isSafeInteger(v.total)&&v.ranks.length>=Math.min(2000,v.total)&&v.consistency==='boundary_checked_not_atomic'&&!v.partial&&!v.rescue&&!v.stale);fail(v,'沒有完整快照');let end=Date.parse(v.end);let names=v.ranks.slice(0,2000).map(i=>d.names[i]);fail(names.every(n=>typeof n==='string'&&n.length),'排名索引錯誤');return {end,season:d.season,names};}
+export function decodeSnapshot(d){
+ fail(d?.format===1&&d.region==='AP'&&d.mode==='standard'&&!d.sample&&Array.isArray(d.names)&&Array.isArray(d.snapshots),'不是正式 AP 標準快照');
+ const valid=v=>Number.isFinite(Date.parse(v?.end))&&Array.isArray(v.ranks)&&Number.isSafeInteger(v.total)&&v.ranks.length>=Math.min(2000,v.total)&&v.consistency==='boundary_checked_not_atomic'&&!v.partial&&!v.rescue&&!v.stale;
+ const all=d.snapshots.filter(valid).sort((a,b)=>Date.parse(b.end)-Date.parse(a.end)),v=all[0];fail(v,'沒有完整快照');
+ const namesOf=v=>v.ranks.slice(0,2000).map(i=>d.names[i]);
+ let end=Date.parse(v.end),names=namesOf(v);fail(names.every(n=>typeof n==='string'&&n.length),'排名索引錯誤');
+ const midnight=dayStart(end),prev=all.find(v=>{let p=Date.parse(v.end);return p<midnight&&p>=midnight-24*HOUR&&month(p)===month(end);});
+ let previous=null;if(prev){let n=namesOf(prev);if(n.every(x=>typeof x==='string'&&x.length))previous={end:Date.parse(prev.end),names:n};}
+ return {end,season:d.season,names,previous};
+}
+function rememberRankClose(s,v){
+ const date=taipeiDay(v.end),midnight=dayStart(v.end);
+ const inPreviousDay=end=>Number.isFinite(end)&&end>=midnight-24*HOUR&&end<midnight&&month(end)===s.month;
+ if(s.rankBaseline?.date!==date)s.rankBaseline={date,end:null,ranks:{},verified:false};
+ let b=s.rankBaseline;
+ // A previously processed snapshot preserves the verified primary identity of same-name players.
+ if(inPreviousDay(s.source?.end)&&(b.end===null||s.source.end>=b.end)){
+  b.end=s.source.end;b.ranks=Object.fromEntries(s.candidates.filter(c=>!c.ambiguous).map(c=>[c.name,c.rank]));b.verified=true;
+ }
+ if(v.previous&&inPreviousDay(v.previous.end)&&(b.end===null||v.previous.end>b.end)){
+  let counts=new Map();for(let n of v.previous.names)counts.set(n,(counts.get(n)||0)+1);
+  b.end=v.previous.end;b.ranks=Object.fromEntries(v.previous.names.map((n,i)=>[n,i+1]).filter(([n])=>counts.get(n)===1));b.verified=false;
+ }
+}
+export function dailyRankChange(s,x,t){
+ let b=s.rankBaseline;
+ if(!b||b.date!==taipeiDay(t)||x.absent||x.ambiguous||!owns(b.ranks,x.name)||(!b.verified&&(s.sameNameTracks||[]).some(y=>y.name===x.name)))return {previousRank:null,rankChange:null};
+ let previousRank=b.ranks[x.name];return {previousRank,rankChange:previousRank-x.rank};
+}
 // Same-name listings only follow the highest-ranked identified occurrence.
 // A lower homonym is never eligible. Keep the primary's last rank even if absent.
 function sameNameCandidates(s,names){
@@ -154,7 +184,9 @@ function sameNameCandidates(s,names){
 }
 export function applySnapshot(s,v,t){
  fail(v.end<=t+60000&&t-v.end<=30*60000,'快照時間異常或過舊');
- if(month(v.end)!==s.month||s.source&&(v.end<s.source.end||v.end===s.source.end&&s.sameNameTracks))return false;
+ if(month(v.end)!==s.month||s.source&&v.end<s.source.end)return false;
+ rememberRankClose(s,v);
+ if(s.source&&v.end===s.source.end&&s.sameNameTracks)return false;
  let {list,blocked,tracks}=sameNameCandidates(s,v.names);s.candidates=list;
  let ranks=new Map(list.filter(c=>!c.ambiguous).map(c=>[c.name,c.rank]));
  for(let x of values(s.stocks).filter(x=>['live','ipo'].includes(x.status))){
@@ -198,9 +230,9 @@ export function recordDaily(s,t){
  const date=new Date(t+8*HOUR).toISOString().slice(0,10);
  for(let [u,a] of Object.entries(s.users)){
   let equity=assets(s,u,t).equity;let d=a.daily;
-  if(!d)a.daily={date,base:equity,last:equity,history:[]};
-  else if(d.date!==date){d.history??=[];d.history.push({date:d.date,base:d.base,close:d.last,pnl:d.last-d.base});d.date=date;d.base=d.last;d.last=equity;}
-  else d.last=equity;
+  if(!d)a.daily={date,base:equity,baseTime:t,last:equity,lastTime:t,history:[]};
+  else if(d.date!==date){d.history??=[];d.history.push({date:d.date,base:d.base,baseTime:d.baseTime??null,close:d.last,pnl:d.last-d.base});d.date=date;d.base=d.last;d.baseTime=d.lastTime??null;d.last=equity;d.lastTime=t;}
+  else{if(d.last!==equity||!d.lastTime||Math.floor(t/STEP)!==Math.floor(d.lastTime/STEP))d.lastTime=t;d.last=equity;}
  }
 }
 export function backfillTradePnl(trades){
@@ -230,7 +262,7 @@ export function assertState(s){let total=s.mm+s.pool+sum(values(s.users).map(a=>
 export const publicTrade=({buyOrder,sellOrder,...t})=>t;
 // Last actual trade before today's Taipei midnight is the prior closing price.
 export function previousCloses(s,t){
- const midnight=Math.floor((t+8*HOUR)/(24*HOUR))*24*HOUR-8*HOUR;
+ const midnight=dayStart(t);
  const result=new Map();
  for(let i=s.trades.length-1;i>=0;i--){let trade=s.trades[i];if(trade.t<midnight&&!result.has(trade.k)&&Number.isFinite(trade.price)&&trade.price>0)result.set(trade.k,trade.price);}
  return result;
@@ -241,8 +273,18 @@ export function dailyPriceChange(stock,previousClose){
  let change=stock.last-previousClose;
  return {previousClose,dailyChange:change,dailyChangePct:change/previousClose*100};
 }
-export function view(s,u,t){let accounts=Object.fromEntries(Object.entries(s.accounts).map(([id,a])=>[id,a.name]));accounts.mm='造市商';let closes=previousCloses(s,t);let stocks=values(s.stocks).map(x=>({...x,...dailyPriceChange(x,closes.get(x.id)),reference:mark(s,x.id,t),expected:expected(s,x.id),book:Object.fromEntries(['buy','sell'].map(side=>{let levels={};for(let o of book(s,x.id,side))levels[o.price]=(levels[o.price]||0)+o.q;return [side,Object.entries(levels).map(([price,q])=>({price:+price,q})).sort((a,b)=>side==='buy'?b.price-a.price:a.price-b.price).slice(0,20)]}))}));let users=Object.entries(s.users).map(([id,a])=>{let value=assets(s,id,t),base=a.daily?.base??value.equity;return {id,name:accounts[id],...a,...value,dailyPnl:value.equity-base,dailyBase:base,available:available(s,id)}}).sort((a,b)=>b.equity-a.equity);return {month:s.month,cutoff:cutoff(s.month),test:s.month===TEST_MONTH,paused:s.paused,settled:s.settled,source:s.source,error:s.sourceError,mm:s.mm,pool:s.pool,issued:s.issued,accounts,stocks,candidates:s.candidates.filter(c=>c.rank<=500),ipos:s.ipos.map(a=>({...a,bids:undefined,myBid:a.bids.find(b=>b.u===u),demand:sum(a.bids.map(b=>b.q))})),users,u,orders:u?s.orders.filter(o=>o.u===u):[],conditions:u?s.conditions.filter(c=>c.u===u):[],trades:s.trades.slice(-200).reverse().map(publicTrade),myTrades:u?s.trades.filter(t=>t.buyer===u||t.seller===u).slice(-100).reverse().map(publicTrade):[],history:s.history.map(({tradeLog,stockNames,...m})=>m),now:t,settlementCap:SETTLEMENT_CAP,convergence:convergence(s,t),settings:s.settings};}
+export function todayRealized(s,t){
+ const result=new Map(),midnight=dayStart(t);
+ const add=(u,pnl)=>{if(u==='mm')return;let r=result.get(u)||{total:0,missing:false};if(Number.isFinite(pnl))r.total+=pnl;else r.missing=true;result.set(u,r);};
+ for(let i=s.trades.length-1;i>=0;i--){let trade=s.trades[i];if(trade.t<midnight||trade.t>t)continue;
+  if(trade.kind==='cover'||trade.kind==='short/cover')add(trade.buyer,trade.buyerPnl);
+  if(trade.kind!=='short'&&trade.kind!=='short/cover'&&trade.kind!=='IPO')add(trade.seller,trade.sellerPnl);
+ }
+ return result;
+}
+export function view(s,u,t){let accounts=Object.fromEntries(Object.entries(s.accounts).map(([id,a])=>[id,a.name]));accounts.mm='造市商';let closes=previousCloses(s,t),realized=todayRealized(s,t);let stocks=values(s.stocks).map(x=>({...x,...dailyPriceChange(x,closes.get(x.id)),...dailyRankChange(s,x,t),reference:mark(s,x.id,t),expected:expected(s,x.id),book:Object.fromEntries(['buy','sell'].map(side=>{let levels={};for(let o of book(s,x.id,side))levels[o.price]=(levels[o.price]||0)+o.q;return [side,Object.entries(levels).map(([price,q])=>({price:+price,q})).sort((a,b)=>side==='buy'?b.price-a.price:a.price-b.price).slice(0,20)]}))}));let users=Object.entries(s.users).map(([id,a])=>{let value=assets(s,id,t),base=a.daily?.base??value.equity;return {id,name:accounts[id],...a,...value,dailyPnl:value.equity-base,dailyBase:base,dailyRealizedPnl:realized.get(id)?.missing?null:realized.get(id)?.total??0,available:available(s,id)}}).sort((a,b)=>b.equity-a.equity);return {month:s.month,cutoff:cutoff(s.month),test:s.month===TEST_MONTH,paused:s.paused,settled:s.settled,source:s.source,error:s.sourceError,mm:s.mm,pool:s.pool,issued:s.issued,accounts,stocks,candidates:s.candidates.filter(c=>c.rank<=500),ipos:s.ipos.map(a=>({...a,bids:undefined,myBid:a.bids.find(b=>b.u===u),demand:sum(a.bids.map(b=>b.q))})),users,u,orders:u?s.orders.filter(o=>o.u===u):[],conditions:u?s.conditions.filter(c=>c.u===u):[],trades:s.trades.slice(-200).reverse().map(publicTrade),myTrades:u?s.trades.filter(t=>t.buyer===u||t.seller===u).slice(-100).reverse().map(publicTrade):[],history:s.history.map(({tradeLog,stockNames,...m})=>m),now:t,settlementCap:SETTLEMENT_CAP,convergence:convergence(s,t),settings:s.settings};}
 export function admin(s,d,t){switch(d.action){case'inject':{let n=int(d.amount,-1e10,1e10);fail(s.mm+n>=0,'資金不足');cancel(s,o=>o.u==='mm');s.mm+=n;s.issued+=n;break}case'pool':{let n=int(d.amount,-1e10,1e10);fail(s.pool+n>=0,'資金不足');s.pool+=n;s.issued+=n;break}case'pause':s.paused=!!d.value;cancel(s,o=>o.u==='mm');break;case'halt':{let x=get(s,d.k);x.halt=!!d.value;cancel(s,o=>o.k===d.k);break}case'resolve':{let x=get(s,d.k);let c=s.candidates.find(c=>c.name===String(d.name)&&!c.ambiguous);fail(c,'新名稱不存在或同名');fail(!values(s.stocks).some(y=>y.id!==x.id&&y.name===c.name&&['live','ipo'].includes(y.status)),'已有相同標的');x.name=c.name;x.rank=c.rank;x.ambiguous=false;x.absent=false;x.missing=0;break}case'shares':{let x=get(s,d.k),n=int(d.amount,-1000000,1000000);cancel(s,o=>o.k===d.k&&o.u==='mm');fail(x.inventory+n>=borrowReserved(s,x.id)&&x.supply+n>0,'庫存不足或已有借券委託');x.inventory+=n;x.supply+=n;x.initialInventory+=n;break}case'settings':s.settings={spread:int(d.spread,1,30)/100,lot:int(d.lot,1,10000),depth:5,sensitivity:int(d.sensitivity,1,500)/100};break;case'early-list':{eligible(s,t);fail(s.source&&t-s.source.end<30*60000,'沒有最新完整快照');let keys=Array.isArray(d.keys)?[...new Set(d.keys.map(String))]:[String(d.k)];fail(keys.length>0&&keys.length<=20,'請選擇股票');let opened=[];for(let k of keys){let x=get(s,k);if(x.status==='live')continue;let a=s.ipos.find(a=>a.k===k&&a.status==='open');fail(a&&x.status==='ipo'&&!x.ambiguous&&!x.absent,'股票不在有效認購中');fail(!a.bids.length,'已有認購單，不可直接提前上市');opened.push(a);}for(let a of opened){a.end=t;ipoClose(s,a,t);}if(opened.length)quote(s,t,opened.map(a=>a.k));break;}case'quote':quote(s,t);break;case'settle':tick(s,t,{force:true});break;default:throw Error('未知管理操作')}audit(s,'管理員:'+d.action,{...d},t);}
+
 
 
 
