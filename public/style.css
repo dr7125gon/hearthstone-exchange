@@ -5,3 +5,6 @@
 
 
 .price-up{color:#ff646e;font-weight:700}.price-down{color:#32d69a;font-weight:700}.price-flat{color:var(--text);font-weight:600}.price-change{white-space:nowrap;font-variant-numeric:tabular-nums}.price-change small{color:inherit;font-size:inherit;font-weight:inherit}
+
+
+.rank-change{font-variant-numeric:tabular-nums;font-weight:700;white-space:nowrap}
