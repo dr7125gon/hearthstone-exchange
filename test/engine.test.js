@@ -40,3 +40,52 @@ test('with no player holdings expected price is capped and a short still owes th
  assert.equal(E.expected(s,i.k),4500);E.applySnapshot(s,{end:c-300000,season:158,names},c-300000);E.settle(s,c);
  assert.equal(s.history[0].rates[i.k],4500);assert.equal(s.users[b].cash,cash+z.collateral+z.proceeds-4500);E.assertState(s);
 });
+
+
+test('additional market shorts combine weighted entry and collateral',()=>{
+ let {s,b,k,end}=listing();let q1=E.short(s,b,{k,q:10,type:'market'},end);let z1={...s.users[b].short[k]};
+ assert.equal(q1,10);E.quote(s,end+300000);let q2=E.short(s,b,{k,q:5,type:'market'},end+300000),z=s.users[b].short[k];
+ assert.equal(q2,5);assert.equal(z.q,15);assert.equal(z.entry,z.proceeds/z.q);assert.ok(z.collateral>z1.collateral);assert.equal(z.collateral,z.proceeds);E.assertState(s);
+});
+test('limit short rests in book, fills partially, and cancellation releases margin and borrow inventory',()=>{
+ let {s,a,b,k,end}=listing();let cash=E.available(s,b),inventory=s.stocks[k].inventory;
+ assert.equal(E.short(s,b,{k,q:10,price:150,type:'limit'},end),0);let o=s.orders.find(o=>o.kind==='short'&&o.u===b);
+ assert.equal(o.q,10);assert.equal(E.available(s,b),cash-1500);assert.equal(s.stocks[k].inventory,inventory);
+ // Simulate depletion of maker sell liquidity while the resting player order remains.
+ s.orders=s.orders.filter(o=>!(o.u==='mm'&&o.k===k&&o.side==='sell'));
+ assert.equal(E.order(s,a,{k,q:4,price:150,type:'limit',side:'buy'},end),4);assert.equal(s.users[b].short[k].q,4);assert.equal(o.q,6);E.assertState(s);
+ E.revoke(s,b,o.id);assert.equal(E.available(s,b),cash-600);assert.equal(s.stocks[k].inventory,inventory-4);E.assertState(s);
+});
+test('limit cover rests, reserves position and funds, supports partial fill and further shorting',()=>{
+ let {s,a,b,k,end}=listing();E.short(s,b,{k,q:10},end);E.quote(s,end+300000);
+ let z={...s.users[b].short[k]},cash=E.available(s,b);assert.equal(E.cover(s,b,k,6,end+300000,false,{type:'limit',price:75}),0);
+ let o=s.orders.find(o=>o.kind==='cover');assert.equal(o.q,6);assert.equal(E.available(s,b),cash);
+ assert.throws(()=>E.cover(s,b,k,5,end+300000,false,{type:'limit',price:75}),/可回補股數不足/);
+ E.short(s,b,{k,q:3,type:'market'},end+300000);assert.equal(s.users[b].short[k].q,13);assert.equal(o.c,Math.floor(z.collateral*6/10));
+ s.orders=s.orders.filter(o=>!(o.u==='mm'&&o.k===k&&o.side==='buy'));
+ assert.equal(E.order(s,a,{k,q:2,price:75,type:'limit',side:'sell'},end+300000),2);assert.equal(s.users[b].short[k].q,11);let current=s.orders.find(v=>v.id===o.id&&v.kind==='cover');assert.equal(current.q,4);E.assertState(s);
+ E.revoke(s,b,current.id);E.assertState(s);
+});
+test('short and cover orders can match each other without creating stock or currency',()=>{
+ let {s,a,b,k,end}=listing();E.short(s,b,{k,q:10},end);E.quote(s,end+300000);
+ let third=E.addAccount(s,'third','hash',end);E.cover(s,b,k,4,end+300000,false,{type:'limit',price:75});s.orders=s.orders.filter(o=>!(o.u==='mm'&&o.k===k&&o.side==='buy'));
+ assert.equal(E.short(s,third,{k,q:4,price:75,type:'limit'},end+300000),4);assert.equal(s.users[b].short[k].q,6);assert.equal(s.users[third].short[k].q,4);assert.equal(s.trades.at(-1).kind,'short/cover');E.assertState(s);
+});
+test('daily P&L uses previous observed Taipei date closing equity and does not invent historical records',()=>{
+ let {s,a,b,k,end}=listing();E.recordDaily(s,end);let old=s.users[a].daily.last;
+ E.order(s,b,{k,side:'buy',type:'market',q:5},end);E.recordDaily(s,end);let close=s.users[a].daily.last;
+ let midnight=Date.parse('2026-12-31T00:00:00+08:00');E.recordDaily(s,midnight);
+ let d=s.users[a].daily;assert.equal(d.base,close);assert.equal(d.history.at(-1).close,close);assert.equal(E.view(s,a,midnight).users.find(u=>u.id===a).dailyPnl,E.assets(s,a,midnight).equity-close);E.assertState(s);
+});
+
+test('trade API reports resting, filled and cancelled shares for visible notifications',async()=>{
+ let {s,a,b,k,end}=listing();const {handle}=await import('../src/api.js');
+ let token='abcd1234',hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(token))),x=>x.toString(16).padStart(2,'0')).join('');
+ s.accounts[b].sessions.push({hash,exp:end+E.HOUR});let store={transact(fn){let clone=structuredClone(s);let result=fn(clone);E.assertState(clone);s=clone;return result;}};
+ const post=async(path,d)=>handle(new Request('https://test.invalid/api/'+path,{method:'POST',headers:{Cookie:'session='+token,'Content-Type':'application/json'},body:JSON.stringify(d)}),{},store,{now:end});
+ let r=await post('short',{k,q:2,price:150,type:'limit'});assert.equal(r.status,200);assert.deepEqual(await r.json(),{ok:true,filled:0,remaining:2,cancelled:0});
+ let order=s.orders.find(o=>o.kind==='short');r=await post('cancel',{id:order.id});assert.equal(r.status,200);
+ r=await post('short',{k,q:2,type:'market'});assert.equal(r.status,200);assert.deepEqual(await r.json(),{ok:true,filled:2,remaining:0,cancelled:0});
+ s.orders=s.orders.filter(o=>!(o.u==='mm'&&o.k===k&&o.side==='sell'));
+ r=await post('cover',{k,q:2,type:'market'});assert.equal(r.status,200);assert.deepEqual(await r.json(),{ok:true,filled:0,remaining:0,cancelled:2});E.assertState(s);
+});
