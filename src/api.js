@@ -36,11 +36,13 @@ export async function handle(req,env,store,{internal=false,now=Date.now()}={}){
     if(path==='/api/logout'){if(u)s.accounts[u].sessions=s.accounts[u].sessions.filter(a=>a.hash!==session);return {ok:true};}
     if(path.startsWith('/api/admin/')){E.fail(isAdmin,'需要管理員授權');if(path==='/api/admin/reset'){E.fail(Object.hasOwn(s.accounts,d.u),'無此帳戶');s.accounts[d.u].hash=codeHash;s.accounts[d.u].sessions=[];E.audit(s,'管理員:重設登入碼',{u:d.u},now);return {code};}E.admin(s,d,now);return {ok:true};}
     E.fail(u,'請先登入');
-    let filled;let isTrade=['/api/order','/api/short','/api/cover'].includes(path),orderId=isTrade?String(s.seq+1):null;
+    let filled,amended;let isTrade=['/api/order','/api/short','/api/cover','/api/amend'].includes(path),orderId=isTrade?String(s.seq+1):null,tradeStart=s.trades.length;
     switch(path){
       case'/api/propose':E.propose(s,u,String(d.name),now);break;
       case'/api/bid':E.bid(s,u,d,now);break;
       case'/api/order':filled=E.order(s,u,d,now);break;
+      case'/api/amend':amended=E.amendOrder(s,u,d,now);orderId=amended.orderId;filled=amended.filled;break;
+      case'/api/amend-condition':E.amendCondition(s,u,d,now);break;
       case'/api/cancel':E.revoke(s,u,String(d.id));break;
       case'/api/condition':E.conditions(s,u,d,now);break;
       case'/api/cancel-condition':E.revokeCondition(s,u,d.id);break;
@@ -50,7 +52,7 @@ export async function handle(req,env,store,{internal=false,now=Date.now()}={}){
       default:throw Error('找不到功能');
     }
     E.tick(s,now);
-    if(isTrade){let actual=s.trades.filter(t=>t.buyOrder===orderId||t.sellOrder===orderId).reduce((a,t)=>a+t.q,0);let remaining=s.orders.find(o=>o.id===orderId)?.q||0;return {ok:true,filled:actual||filled||0,remaining,cancelled:Math.max(0,Number(d.q)-Math.max(actual,filled||0)-remaining)};}
+    if(isTrade){let actual=s.trades.slice(tradeStart).filter(t=>t.buyOrder===orderId||t.sellOrder===orderId).reduce((a,t)=>a+t.q,0);let remaining=s.orders.find(o=>o.id===orderId)?.q||0;return {ok:true,filled:actual||filled||0,remaining,cancelled:Math.max(0,Number(d.q)-Math.max(actual,filled||0)-remaining),...(amended?{retainedPriority:amended.retainedPriority}:{})};}
     return {ok:true,filled};
   });
   let headers={};if(token)headers['set-cookie']='session='+token+'; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000'+(url.protocol==='https:'?'; Secure':'');
@@ -59,5 +61,6 @@ export async function handle(req,env,store,{internal=false,now=Date.now()}={}){
  }catch(e){return json({error:e.message||'操作失敗'},400);}
 }
 export async function getSnapshot(url){let r=await fetch(url+'?stock='+Date.now(),{headers:{'cache-control':'no-cache'},signal:AbortSignal.timeout(20000)});if(!r.ok)throw Error('快照 HTTP '+r.status);return await r.json();}
+
 
 
