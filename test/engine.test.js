@@ -150,3 +150,28 @@ test('no actual previous trade means no daily price movement, older actual closi
  let {s,a,k,end}=listing(),later=end+3*24*E.HOUR;
  assert.equal(E.previousCloses(s,later).get(k),100);assert.deepEqual(E.dailyPriceChange({last:null},undefined),{previousClose:null,dailyChange:null,dailyChangePct:null});
 });
+
+
+test('daily rank changes use yesterday final valid full snapshot, retain baseline and reject duplicate raw identities',()=>{
+ let {s,a,k,names}=listing();let midnight=Date.parse('2026-12-31T00:00:00+08:00');
+ let previous=names.slice(),current=names.slice();[current[89],current[99]]=[current[99],current[89]];
+ let earlier={end:midnight-240000,names:previous};
+ E.applySnapshot(s,{end:midnight+300000,season:158,names:current,previous:earlier},midnight+300000);
+ let v=E.view(s,a,midnight+300000).stocks.find(x=>x.id===k);assert.equal(v.previousRank,100);assert.equal(v.rankChange,10);
+ [current[89],current[104]]=[current[104],current[89]];
+ E.applySnapshot(s,{end:midnight+600000,season:158,names:current},midnight+600000);
+ v=E.view(s,a,midnight+600000).stocks.find(x=>x.id===k);assert.equal(v.previousRank,100);assert.equal(v.rankChange,-5);
+ s.sameNameTracks.push({name:'P100',rank:105,secondary:[],uncertain:false});assert.equal(E.dailyRankChange(s,s.stocks[k],midnight+600000).rankChange,null);
+});
+test('decode historical rank baseline ignores incomplete snapshots',()=>{
+ let names=Array.from({length:2000},(_,i)=>'P'+i),midnight=Date.parse('2026-12-31T00:00:00+08:00');
+ const snap=(t,valid)=>({end:new Date(t).toISOString(),ranks:names.slice(0,valid?2000:100).map((_,i)=>i),total:2000,consistency:valid?'boundary_checked_not_atomic':'prefix_double_checked_not_atomic'});
+ let d={format:1,region:'AP',mode:'standard',sample:false,season:158,names,snapshots:[snap(midnight-600000,true),snap(midnight-300000,false),snap(midnight+300000,true)]};let v=E.decodeSnapshot(d);assert.equal(v.previous.end,midnight-600000);assert.equal(v.previous.names.length,2000);
+});
+test('profitable cover can leave daily total unchanged when yesterday already included that floating profit',()=>{
+ let {s,a,b,k,end}=listing();s.orders=[];E.order(s,a,{k,side:'buy',type:'limit',q:10,price:150},end);E.short(s,b,{k,q:10},end);
+ let midnight=Date.parse('2026-12-31T00:00:00+08:00');E.recordDaily(s,midnight-1000);E.recordDaily(s,midnight);
+ let base=s.users[b].daily.base,price=E.mark(s,k,midnight),before=E.assets(s,b,midnight).equity;
+ s.orders=[];E.order(s,a,{k,side:'sell',type:'limit',q:10,price},midnight);E.cover(s,b,k,10,midnight);let v=E.view(s,b,midnight).users.find(x=>x.id===b);
+ assert.equal(v.dailyRealizedPnl,10*(150-price));assert.ok(v.dailyRealizedPnl>0);assert.equal(v.equity,before);assert.equal(v.dailyPnl,before-base);assert.equal(v.unrealizedPnl,0);E.assertState(s);
+});
