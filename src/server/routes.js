@@ -103,8 +103,8 @@ function receipt(s, d, start, { orderId, filled, retainedPriority }) {
 export function dispatch(route, root, context) {
   const { session, now, query, d } = context;
   const u = session
-    ? context.sessionUser
-      ? context.sessionUser(session, now)
+    ? context.sessionUid !== undefined
+      ? context.sessionUid
       : auth.identify(root, session, now)
     : null;
   if (route.auth === 'player') E.fail(u, '請先登入');

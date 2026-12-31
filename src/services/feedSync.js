@@ -21,6 +21,7 @@ export function idle(s, now) {
       (u) =>
         !Object.keys(u.hold).length &&
         !Object.keys(u.short || {}).length &&
+        u.daily?.last === u.cash &&
         !u.creditLoan &&
         !u.marginCall &&
         !Object.keys(u.financeLoans).length &&
@@ -34,9 +35,14 @@ export class FeedSync {
     this.store = store;
     this.env = env;
   }
+  // Both clock and feed commands follow the same append-or-replace log
+  // contract as player commands. Local stores only expose transact.
+  command(fn) {
+    return this.store.command ? this.store.command(fn) : this.store.transact(fn);
+  }
   tick(now = Date.now()) {
     if (this.store.read((s) => idle(s, now))) return { ok: true, skipped: true };
-    this.store.transact((root) => advanceExchange(root, now));
+    this.command((root) => advanceExchange(root, now));
     return { ok: true };
   }
   async refresh(force = false) {
@@ -50,7 +56,7 @@ export class FeedSync {
     try {
       const feeds = await getRegionalSnapshots(this.env);
       const at = Date.now();
-      this.store.transact((root) => applyFeeds(root, feeds, at));
+      this.command((root) => applyFeeds(root, feeds, at));
       if (!force) return { ok: true };
       const status = this.store.read((s) => marketStatus(s, at));
       return { ok: !status.error, ...status };

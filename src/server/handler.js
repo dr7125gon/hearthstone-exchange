@@ -53,10 +53,14 @@ export async function handle(req, env, store, { internal = false, now = Date.now
     const session = ['optional', 'player'].includes(route.auth) ? await sessionHash(req) : null;
     if (route.auth === 'player') fail(session, '請先登入');
     const secrets = await route.prepare?.(d);
+    // Resolve after the last await, immediately before the synchronous DO
+    // transaction, so expired sessions do not allocate a ledger draft.
+    const sessionUid = session && store.sessionUser ? store.sessionUser(session, now) : undefined;
+    if (route.auth === 'player') fail(sessionUid !== null, '請先登入');
     const run = (root) =>
       dispatch(route, root, {
         session,
-        sessionUser: store.sessionUser?.bind(store),
+        sessionUid,
         d,
         now,
         query: url.searchParams,

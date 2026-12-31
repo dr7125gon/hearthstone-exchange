@@ -76,10 +76,19 @@ function add(rows, table, key, value) {
   rows.set(token, { table, key, data });
 }
 
-function accountRows(rows, { month, accounts }) {
+function accountRows(rows, { month, accounts }, previous) {
   for (const [uid, { sessions, ...account }] of Object.entries(accounts)) {
     add(rows, 'accounts', [month, uid], account);
-    sessions.forEach((session, i) => add(rows, 'sessions', [month, uid, i], session));
+    sessions.forEach((session, i) => {
+      const key = [month, uid, i];
+      const token = JSON.stringify(['sessions', ...key]);
+      const saved = previous?.get(token);
+      if (saved && saved.session === session && Object.isFrozen(session)) rows.set(token, saved);
+      else {
+        add(rows, 'sessions', key, session);
+        rows.get(token).session = session;
+      }
+    });
   }
 }
 export function projectAccounts(root, previous) {
@@ -127,7 +136,7 @@ export function project(root, previous) {
     }
     market('AP', { candidates, source, sourceError, sameNameTracks, rankBaseline });
     for (const [region, m] of Object.entries(regional || {})) market(region, m);
-    accountRows(rows, s);
+    accountRows(rows, s, previous);
     // A common five-minute observation updates every daily timestamp even
     // when equity is unchanged. Store those timestamps apart from user balances.
     const times = {};
@@ -178,10 +187,11 @@ export function project(root, previous) {
   return rows;
 }
 
-export function writeChanges(sql, before, after) {
+export function writeChanges(sql, before, after, onChange) {
   let changed = false;
   for (const [token, row] of before)
     if (!after.has(token)) {
+      onChange?.(row);
       sql.exec(byName.get(row.table).remove, ...row.key);
       changed = true;
     }
@@ -189,6 +199,7 @@ export function writeChanges(sql, before, after) {
     const prev = before.get(token);
     if (prev === row) continue;
     if (prev && row.data.every((v, i) => v === prev.data[i])) continue;
+    onChange?.(row);
     sql.exec(byName.get(row.table).upsert, ...row.key, ...row.data);
     changed = true;
   }

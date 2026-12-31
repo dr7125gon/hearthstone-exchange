@@ -64,7 +64,8 @@ async function refresh(force = false, silent = false) {
       !d.seasons.active.some((x) => x.month === ui.seasonChoice)
     )
       ui.seasonChoice = 'auto';
-    if (ui.S && ui.S.month !== d.month) {
+    const identityChanged = ui.S && (ui.S.month !== d.month || ui.S.u !== d.u);
+    if (identityChanged) {
       ui.selected = null;
       ui.player = null;
       ui.renderedStock = null;
@@ -81,29 +82,14 @@ async function refresh(force = false, silent = false) {
         '</strong> · 已認購 ' +
         fmt(ipoCurrent.demand) +
         ' / 5,000 股';
-    let signature = JSON.stringify([
-      ui.S.month,
-      ui.S.seasons,
-      ui.S.source,
-      ui.S.error,
-      ui.S.markets,
-      ui.S.candidates,
-      ui.S.paused,
-      ui.S.settled,
-      ui.S.convergence > 0,
-      ui.S.stocks,
-      ui.S.users,
-      ui.S.ipos,
-      ui.S.orders,
-      ui.S.conditions,
-      ui.S.trades,
-      ui.S.history,
-      ui.S.achievements,
-      ui.S.activeTitle,
-    ]);
-    if (force || signature !== ui.lastRefresh) {
+    // The countdown updates independently. Include every other response
+    // field so a session or role change cannot leave the old controls visible.
+    const { now, ...snapshot } = d;
+    const signature = JSON.stringify(snapshot);
+    if (force || identityChanged || signature !== ui.lastRefresh) {
       if (
         force ||
+        identityChanged ||
         !$('content').contains(document.activeElement) ||
         document.activeElement.tagName === 'BUTTON'
       ) {

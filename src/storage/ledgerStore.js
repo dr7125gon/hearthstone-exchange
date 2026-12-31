@@ -32,8 +32,19 @@ function freeze(value) {
 // Share immutable log entries, but never their mutable arrays, across drafts.
 function draftOf({ trades, audit, history, trailing, candidates, regional, ...hot }, appendOnly) {
   // Snapshots replace the candidate arrays, never edit individual candidates.
+  // Session arrays are replaced wholesale on login, logout and reset.
+  // Other engine commands may update account fields but never edit tokens.
+  const { accounts, ...rest } = hot;
   const draft = {
-    ...structuredClone(hot),
+    ...structuredClone(rest),
+    accounts: appendOnly
+      ? Object.fromEntries(
+          Object.entries(accounts).map(([uid, { sessions, ...account }]) => [
+            uid,
+            { ...structuredClone(account), sessions },
+          ]),
+        )
+      : structuredClone(accounts),
     candidates,
     trades: logDraft(trades, appendOnly),
     audit: logDraft(audit, appendOnly),
@@ -160,7 +171,10 @@ export class LedgerStore {
         : project(state, current?.rows);
     const baseline = importing || replica ? { ...state, history: state.history } : null;
     const next = this.storage.transactionSync(() => {
-      const hot = writeChanges(this.sql, current?.rows ?? new Map(), rows);
+      let sessions = current?.state.month === state.month ? current.sessions : undefined;
+      const hot = writeChanges(this.sql, current?.rows ?? new Map(), rows, (row) => {
+        if (row.table === 'sessions' && row.key[0] === state.month) sessions = undefined;
+      });
       const { changed, archived } = this.history.save(current, state, !!replica);
       if (baseline) {
         const loaded = loadRows(this.sql, state.month);
@@ -180,7 +194,7 @@ export class LedgerStore {
         this.setMeta('replicaSourceAt', replica.exportedAt);
         this.setMeta('replicaReady', replica.active ? 0 : 1);
       }
-      return { state: freeze(state), rows, archived, persisted: true };
+      return { state: freeze(state), rows, archived, sessions, persisted: true };
     });
     this.current = next;
   }

@@ -642,3 +642,39 @@ test('command appends and replaced log prefixes survive a cold start', () => {
     store.read((s) => s.audit),
   );
 });
+
+test('invalid player session exits before allocating a transaction', async () => {
+  const { ex } = sqliteFixture();
+  let commands = 0;
+  ex.store.command = () => {
+    commands++;
+  };
+  const response = await ex.fetch(
+    new Request('https://test.invalid/api/cancel', {
+      method: 'POST',
+      headers: { cookie: 'session=abcdef' },
+      body: '{}',
+    }),
+  );
+  assert.equal(response.status, 400);
+  assert.equal(commands, 0);
+});
+test('ordinary commands reuse the session index until a session row changes', () => {
+  const { ex, ctx } = sqliteFixture(),
+    store = ex.store;
+  const u = store.transact((s) => {
+    const uid = E.addAccount(s, 'alice', 'h', 1);
+    s.accounts[uid].sessions = [{ hash: 'a', exp: 20 }];
+    return uid;
+  });
+  assert.equal(store.sessionUser('a', 1), u);
+  const index = store.load().sessions;
+  store.command((s) => E.audit(s, 'test', {}, 2));
+  assert.equal(store.load().sessions, index);
+  store.command((s) => {
+    s.accounts[u].sessions = [{ hash: 'b', exp: 20 }];
+  }, true);
+  assert.equal(store.sessionUser('a', 1), null);
+  assert.equal(store.sessionUser('b', 1), u);
+  assert.equal(new Exchange(ctx, {}).store.sessionUser('b', 1), u);
+});
