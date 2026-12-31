@@ -322,8 +322,8 @@ test('overdue finance sells only a portion against actual bids before insolvency
  assert.equal(s.users[b].bankrupt,false);assert.ok((s.users[b].financeLoans[k]?.principal||0)<loan);E.assertState(s);
 });
 
-test('wealth milestones exclude credit and rescue funds, titles require unlock and survive season rollover',()=>{
- let {s,a,b,names}=setup();E.tick(s,t);
+test('wealth milestones exclude credit and rescue funds, titles require unlock and survive official season rollover',()=>{
+ let t=Date.parse('2027-01-30T20:00:00+08:00'),{s,a,b,names}=setupAt(t);E.tick(s,t);
  assert.throws(()=>E.selectTitle(s,a,'wealth:2000000',t));
  E.borrowCredit(s,a,500000,t);E.syncAchievements(s,t);assert.equal(E.view(s,a,t).achievements.find(x=>x.id==='wealth:2000000').unlocked,false);
  E.repayBank(s,a,{kind:'credit',amount:500000},t);
@@ -359,10 +359,66 @@ test('bankruptcy achievement tracks lifetime count after revival',()=>{
  assert.equal(E.view(s,a,t).achievements.find(x=>x.id==='bankrupt:1').unlocked,true);
  assert.equal(E.view(s,a,t).achievements.find(x=>x.id==='wealth:2000000').unlocked,false);E.assertState(s);
 });
-test('new monthly settlement stock profits count toward titles, and history rollover does not repeat',()=>{
- let {s,a,b,names}=setup();let i=E.propose(s,a,'P1',t);E.bid(s,a,{id:i.id,price:3000,q:100},t);let end=t+1800000;
+test('new monthly settlement stock profits count toward titles, and official rollover does not repeat',()=>{
+ let t=Date.parse('2027-01-30T20:00:00+08:00'),{s,a,b,names}=setupAt(t);E.tick(s,t);E.propose(s,a,'P1',t);let i=E.propose(s,b,'P1',t);E.bid(s,a,{id:i.id,price:3000,q:100},t);let end=t+7200000;
  E.applySnapshot(s,{end,season:158,names},end);E.tick(s,end);
  let c=E.cutoff(s.month);E.applySnapshot(s,{end:c-300000,season:158,names},c-300000);E.tick(s,c);
  let row=E.view(s,a,c).achievements.find(x=>x.id==='fan:P1');assert.equal(row.progress,150000);assert.equal(row.unlocked,true);
  E.tick(s,c+1);assert.equal(E.view(s,a,c+1).achievements.find(x=>x.id==='fan:P1').progress,150000);E.assertState(s);
+});
+
+
+function setupAt(time){let s=E.fresh(time),a=E.addAccount(s,'alice','hash',time),b=E.addAccount(s,'bob','hash',time);let names=Array.from({length:2000},(_,i)=>'P'+(i+1));E.applySnapshot(s,{end:time,season:159,names},time);return {s,a,b,names};}
+test('test season retains login but resets achievements at rollover and purges test history at 00:30',()=>{
+ let {s,a,b,names}=setup();let c=E.cutoff(s.month);
+ s.accounts[a].sessions=[{hash:'session',exp:c+86400000}];s.accounts[a].bankruptcies=4;s.users[a].bankruptcies=4;
+ s.mm-=1000000;s.users[a].cash+=1000000;E.syncAchievements(s,t);E.selectTitle(s,a,'wealth:2000000',t);
+ E.applySnapshot(s,{end:c-300000,season:158,names},c-300000);E.tick(s,c);
+ assert.equal(s.month,'2027-01');assert.equal(s.history.length,1);assert.equal(s.accounts[a].hash,'hash');assert.equal(s.accounts[a].sessions[0].hash,'session');
+ assert.equal(s.users[a].cash,1000000);assert.equal(s.accounts[a].bankruptcies,0);assert.equal(s.accounts[a].activeTitle,null);
+ assert.equal(E.view(s,a,c).achievements.find(x=>x.id==='wealth:2000000').unlocked,false);
+ E.tick(s,E.TEST_PURGE_AT-1);assert.equal(s.history.length,1);
+ E.tick(s,E.TEST_PURGE_AT);assert.equal(s.history.length,0);assert.ok(s.testPurged);E.tick(s,E.TEST_PURGE_AT+1000);assert.equal(s.history.length,0);E.assertState(s);
+});
+test('missing test final snapshot cannot stall launch after grace, official season never silently skips',()=>{
+ let {s,a}=setup();E.tick(s,E.TEST_PURGE_AT);assert.equal(s.month,'2027-01');assert.equal(s.history.length,0);assert.equal(s.users[a].cash,1000000);
+ let c=E.cutoff(s.month);E.tick(s,c+3600000);assert.equal(s.month,'2027-01');assert.match(s.sourceError,/缺最終快照/);E.assertState(s);
+});
+test('late deployment cleans test records but preserves formal balances and completed formal results',()=>{
+ let ft=Date.parse('2027-02-05T12:00:00+08:00'),{s,a}=setupAt(ft);
+ s.history=[{month:'2026-12',results:[{u:a,cash:9000000,bankruptcies:8}],tradeLog:[],rates:{}},{month:'2027-01',results:[{u:a,cash:3000000,score:3000000,bankruptcies:2}],tradeLog:[],rates:{}}];
+ s.accounts[a].bankruptcies=11;s.accounts[a].achievementBook={peak:9000000,stocks:{}};s.accounts[a].activeTitle='wealth:5000000';
+ s.mm-=100000;s.users[a].cash+=100000;s.users[a].bankruptcies=1;let issued=s.issued;
+ E.tick(s,ft);assert.equal(s.history.length,1);assert.equal(s.history[0].month,'2027-01');assert.equal(s.users[a].cash,1100000);assert.equal(s.issued,issued);
+ assert.equal(s.accounts[a].bankruptcies,3);assert.equal(s.accounts[a].achievementBook.peak,3000000);assert.equal(s.accounts[a].activeTitle,null);E.assertState(s);
+});
+test('shareholder title requires 20% actual outstanding shares and persists after sale in a formal season',()=>{
+ let t=Date.parse('2027-01-10T20:00:00+08:00'),{s,a,b,names}=setupAt(t);E.tick(s,t);
+ E.propose(s,a,'P100',t);let i=E.propose(s,b,'P100',t);E.bid(s,a,{id:i.id,price:100,q:2000},t);
+ let end=t+7200000;E.applySnapshot(s,{end,season:159,names},end);E.tick(s,end);
+ let r=E.view(s,a,end).achievements.find(x=>x.id==='shareholder:P100');assert.equal(r.progress,20);assert.equal(r.unlocked,true);
+ E.selectTitle(s,a,r.id,end);assert.equal(E.view(s,b,end).users.find(x=>x.id===a).title,'P100的大股東');
+ E.order(s,a,{k:i.k,q:1,side:'sell',type:'market'},end);E.syncAchievements(s,end);
+ assert.equal(E.view(s,a,end).achievements.find(x=>x.id===r.id).unlocked,true);E.assertState(s);
+});
+test('settlement nets all short collateral first, archives frozen prices and exact cash equation',()=>{
+ let {s,a,b,names}=setup();let i=E.propose(s,a,'P1',t),j=E.propose(s,a,'P2',t);
+ let end=t+1800000;E.applySnapshot(s,{end,season:158,names},end);E.tick(s,end);s.orders=[];
+ E.order(s,a,{k:i.k,q:1,side:'buy',type:'limit',price:100},end);E.short(s,b,{k:i.k,q:1},end);
+ E.order(s,a,{k:j.k,q:1,side:'buy',type:'limit',price:6000},end);E.short(s,b,{k:j.k,q:1},end);
+ s.mm+=s.users[b].cash;s.users[b].cash=0;
+ let c=E.cutoff(s.month);E.applySnapshot(s,{end:c-300000,season:158,names},c-300000);E.settle(s,c);
+ let h=s.history[0],r=h.results.find(x=>x.u===b),d=r.settlement;
+ assert.equal(r.bankrupt,false);assert.equal(d.shortReleased,12200);assert.equal(d.shortDue,4500+Math.round(4500/Math.sqrt(2)));
+ assert.equal(r.cash,12200-d.shortDue);assert.equal(h.rates[i.k],4500);assert.equal(h.settlementStocks.find(x=>x.id===i.k).price,4500);
+ assert.equal(d.initialCash+d.longPaid+d.shortReleased-d.shortPaid-d.bankPaid-d.forfeited,r.cash);E.assertState(s);
+});
+test('archive API never falls back to current trades for a deleted test month',async()=>{
+ let {s,a}=setup();E.tick(s,E.TEST_PURGE_AT);
+ // A different month must never return the active season even if it has trades.
+ const {handle}=await import('../src/api.js'),store={transact:fn=>fn(s)};
+ let r=await handle(new Request('https://test.invalid/api/trades?month=2026-12'),{},store,{now:E.TEST_PURGE_AT});
+ assert.deepEqual(await r.json(),{total:0,trades:[],names:{}});
+ r=await handle(new Request('https://test.invalid/api/trades?month=2025-01'),{},store,{now:E.TEST_PURGE_AT});
+ assert.deepEqual(await r.json(),{total:0,trades:[],names:{}});E.assertState(s);
 });
