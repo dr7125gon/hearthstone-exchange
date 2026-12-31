@@ -12,6 +12,9 @@ export const marketOpen=(s,r,t)=>!s.settled&&t<marketCutoff(s,r)&&(!s.staggered|
 const snapshotMonth=(s,t,r)=>s.staggered?regionMonth(t,r):month(t);
 export const weight=r=>r>0?(r<=50?3:1)/Math.sqrt(r):0;
 export const ref=r=>Math.max(1,Math.round(1000*weight(r)));
+export const IPO_SHARES=5000;
+export const ipoFloor=r=>Math.max(10,Math.min(100,Math.round(ref(r)*.10)));
+export const IPO_PRICING='heat-v1';
 export const fail=(ok,msg)=>{if(!ok)throw Error(msg)};
 const int=(v,min=1,max=1e10)=>{v=Number(v);fail(Number.isSafeInteger(v)&&v>=min&&v<=max,'數值不合法');return v};
 const sum=a=>a.reduce((x,y)=>x+y,0);
@@ -137,14 +140,57 @@ export function propose(s,u,name,t,region='AP'){
  if(!a){a={id:id(s),name:displayStockName(name,region),rawName:name,region,status:'pending',votes:[],bids:[]};s.ipos.push(a);}
  if(!a.votes.includes(u))a.votes.push(u);
  if(a.votes.length>=(s.month===TEST_MONTH?1:2)){
-  a.status='open';a.end=t+(s.month===TEST_MONTH?30:120)*60000;a.rank=c.rank;a.floor=ref(c.rank);a.k=id(s);
+  a.status='open';a.end=t+(s.month===TEST_MONTH?30:120)*60000;a.rank=c.rank;a.floor=ipoFloor(c.rank);a.pricing=IPO_PRICING;a.k=id(s);
   s.stocks[a.k]={id:a.k,name:displayStockName(name,region),rawName:name,region,rank:c.rank,status:'ipo',inventory:10000,supply:10000,loaned:0,initialInventory:10000,anchor:1,last:null,volume:0};
  }
  return a;
 }
 export function bid(s,u,d,t){eligible(s,t);p(s,u);if(Number(d.q)!==0)openingAllowed(s,u,t);let a=s.ipos.find(i=>i.id===d.id&&i.status==='open');fail(a&&t<a.end&&marketOpen(s,stockRegion(a),t),'認購已結束');a.bids=a.bids.filter(b=>b.u!==u);if(Number(d.q)===0)return;let q=int(d.q,1,5000),price=int(d.price,a.floor,1e8);fail(available(s,u)>=q*price,'可用資金不足');a.bids.push({u,q,price,t});}
-function ipoClose(s,a,t){let x=get(s,a.k);if(x.status!=='ipo')return;if(x.ambiguous||x.absent){a.status='cancelled';a.bids=[];x.status='cancelled';return;}let bids=a.bids.filter(b=>!s.users[b.u]?.bankrupt).sort((a,b)=>b.price-a.price||a.t-b.t);let left=5000,awards=[],price=a.floor;for(let i=0;i<bids.length&&left;){let group=bids.filter(b=>b.price===bids[i].price);let demand=sum(group.map(b=>b.q));let n=Math.min(left,demand),remaining=n;let portions=group.map(b=>({b,q:Math.floor(n*b.q/demand),remainder:n*b.q%demand}));remaining-=sum(portions.map(b=>b.q));portions.sort((a,b)=>b.remainder-a.remainder||a.b.t-b.b.t);for(let j=0;j<remaining;j++)portions[j].q++;for(let b of portions)if(b.q)awards.push(b);left-=n;if(!left)price=group[0].price;i+=group.length;}
-a.status='closed';a.price=price;a.awards=awards.map(({b,q})=>({u:b.u,q}));for(let {b,q} of awards)execute(s,x.id,b.u,'mm',q,price,t,'IPO');x.status='live';x.initialInventory=x.inventory;x.anchor=price/ref(x.rank||a.rank);a.bids=[];}
+// Use the exact same calculation for the publicly visible indicative price and final auction.
+export function ipoAuction(s,a){
+ const floor=a.floor;
+ const bids=a.bids.filter(b=>s.users[b.u]&&!s.users[b.u].bankrupt).slice().sort((a,b)=>b.price-a.price||a.t-b.t);
+ const demand=sum(bids.map(b=>b.q));
+ let cumulative=0,price=floor;
+ for(let i=0;i<bids.length;){
+  const bidPrice=bids[i].price;let j=i;
+  while(j<bids.length&&bids[j].price===bidPrice){cumulative+=bids[j].q;j++;}
+  if(a.pricing===IPO_PRICING){
+   // A price level needs real quantity behind it. Squared coverage suppresses
+   // tiny high bids without clipping well-subscribed genuinely expensive IPOs.
+   const coverage=Math.min(1,cumulative/IPO_SHARES);
+   price=Math.max(price,Math.min(bidPrice,floor+Math.floor((bidPrice-floor)*coverage*coverage+1e-8)));
+  }else if(cumulative>=IPO_SHARES){price=bidPrice;break;}
+  if(cumulative>=IPO_SHARES)break;
+  i=j;
+ }
+ // Only orders willing to pay the resulting uniform price receive shares.
+ const eligibleBids=bids.filter(b=>b.price>=price);
+ let left=IPO_SHARES,awards=[];
+ for(let i=0;i<eligibleBids.length&&left;){
+  const group=[];let j=i;
+  while(j<eligibleBids.length&&eligibleBids[j].price===eligibleBids[i].price)group.push(eligibleBids[j++]);
+  const total=sum(group.map(b=>b.q)),n=Math.min(left,total),portions=group.map(b=>({b,q:Math.floor(n*b.q/total),remainder:n*b.q%total}));
+  const remaining=n-sum(portions.map(b=>b.q));portions.sort((a,b)=>b.remainder-a.remainder||a.b.t-b.b.t);for(let k=0;k<remaining;k++)portions[k].q++;
+  for(let part of portions)if(part.q)awards.push(part);
+  left-=n;i=j;
+ }
+ return {price,demand,allocated:IPO_SHARES-left,bidders:bids.length,awards};
+}
+function ipoClose(s,a,t){
+ let x=get(s,a.k);if(x.status!=='ipo')return;
+ if(x.ambiguous||x.absent){a.status='cancelled';a.bids=[];x.status='cancelled';return;}
+ let {price,awards}=ipoAuction(s,a);
+ a.status='closed';a.price=price;a.awards=awards.map(({b,q})=>({u:b.u,q}));
+ for(let {b,q} of awards)execute(s,x.id,b.u,'mm',q,price,t,'IPO');
+ x.status='live';x.initialInventory=x.inventory;x.anchor=price/ref(x.rank||a.rank);a.bids=[];
+}
+function ipoView(s,a,u){
+ const v={...a,region:stockRegion(a),rawName:rawStockName(a),bids:undefined,myBid:a.bids.find(b=>b.u===u),demand:sum(a.bids.map(b=>b.q))};
+ if(a.status==='open'){const q=ipoAuction(s,a);Object.assign(v,{indicativePrice:q.price,demand:q.demand,indicativeAllocated:q.allocated,bidderCount:q.bidders});}
+ else if(a.status==='closed')v.indicativePrice=a.price;
+ return v;
+}
 // Upgrade old defaults without undoing other admin-selected values.
 export function upgradeQuoteSettings(s){
  if(s.backstopVersion!==1){s.backstopVersion=1;s.lastQuote=0;}
@@ -688,7 +734,7 @@ export function listTestRegionalTop100(s,t){
    if(previous&&(!a||a.k!==previous.id))continue;
    if(!a){a={id:id(s),name:displayStockName(c.name,region),rawName:c.name,region,status:'pending',votes:[],bids:[]};s.ipos.push(a);}
    if(!previous){
-    a.k=id(s);a.rank=c.rank;a.floor=ref(c.rank);
+    a.k=id(s);a.rank=c.rank;a.floor=ipoFloor(c.rank);a.pricing=IPO_PRICING;
     s.stocks[a.k]={id:a.k,name:displayStockName(c.name,region),rawName:c.name,region,rank:c.rank,status:'ipo',inventory:10000,supply:10000,loaned:0,initialInventory:10000,anchor:1,last:null,volume:0};
    }
    a.status='open';a.end=t;ipoClose(s,a,t);
@@ -746,7 +792,7 @@ export function todayRealized(s,t){
  }
  return result;
 }
-export function view(s,u,t){let accounts=Object.fromEntries(Object.entries(s.accounts).map(([id,a])=>[id,a.name]));accounts.mm='造市商';let closes=previousCloses(s,t),realized=todayRealized(s,t);let stocks=values(s.stocks).map(x=>({...x,region:stockRegion(x),rawName:rawStockName(x),...dailyPriceChange(x,closes.get(x.id)),...dailyRankChange(s,x,t),reference:mark(s,x.id,t),expected:expected(s,x.id),book:Object.fromEntries(['buy','sell'].map(side=>{let levels={};for(let o of book(s,x.id,side))levels[o.price]=(levels[o.price]||0)+o.q;return [side,Object.entries(levels).map(([price,q])=>({price:+price,q})).sort((a,b)=>side==='buy'?b.price-a.price:a.price-b.price).slice(0,20)]}))}));let users=Object.entries(s.users).map(([id,a])=>{let value=assets(s,id,t),base=a.daily?.base??value.equity;return {id,name:accounts[id],title:equippedTitle(s,id),...a,...value,score:value.equity-(a.rescueFunding||0),lifetimeBankruptcies:s.accounts[id].bankruptcies||0,creditLimit:id===u?creditLimit(s,id,t):undefined,dailyPnl:value.equity-base,dailyBase:base,dailyRealizedPnl:realized.get(id)?.missing?null:realized.get(id)?.total??0,available:available(s,id)}}).sort((a,b)=>b.score-a.score||b.equity-a.equity);return {month:s.month,cutoff:seasonEnd(s),test:s.month===TEST_MONTH,paused:s.paused,settled:s.settled,source:s.source,error:s.sourceError,markets:Object.fromEntries(REGIONS.map(r=>{let m=marketState(s,r);return [r,{source:m.source,error:m.sourceError,fresh:regionFresh(s,r,t),open:marketOpen(s,r,t),cutoff:marketCutoff(s,r),convergence:convergence(s,t,r),opens:Date.parse(s.month+'-01T00:00:00+08:00')+(s.staggered?REGION_OFFSET[r]:0)}]})),mm:s.mm,pool:s.pool,bank:s.bank,bankLoss:s.bankLoss,issued:s.issued,accounts,stocks,candidates:REGIONS.flatMap(r=>marketState(s,r).candidates.filter(c=>c.rank<=500).map(c=>({...c,region:r}))),ipos:s.ipos.map(a=>({...a,region:stockRegion(a),rawName:rawStockName(a),bids:undefined,myBid:a.bids.find(b=>b.u===u),demand:sum(a.bids.map(b=>b.q))})),users,u,achievements:achievementRows(s,u),activeTitle:s.accounts[u]?.activeTitle??null,orders:u?s.orders.filter(o=>o.u===u):[],conditions:u?s.conditions.filter(c=>c.u===u):[],trades:s.trades.slice(-200).reverse().map(publicTrade),myTrades:u?s.trades.filter(t=>t.buyer===u||t.seller===u).slice(-100).reverse().map(publicTrade):[],history:s.history.filter(m=>m.month!==TEST_MONTH||s.staggered||t<TEST_PURGE_AT).map(({tradeLog,...m})=>m),now:t,settlementCap:SETTLEMENT_CAP,convergence:convergence(s,t),settings:s.settings};}
+export function view(s,u,t){let accounts=Object.fromEntries(Object.entries(s.accounts).map(([id,a])=>[id,a.name]));accounts.mm='造市商';let closes=previousCloses(s,t),realized=todayRealized(s,t);let stocks=values(s.stocks).map(x=>({...x,region:stockRegion(x),rawName:rawStockName(x),...dailyPriceChange(x,closes.get(x.id)),...dailyRankChange(s,x,t),reference:mark(s,x.id,t),expected:expected(s,x.id),book:Object.fromEntries(['buy','sell'].map(side=>{let levels={};for(let o of book(s,x.id,side))levels[o.price]=(levels[o.price]||0)+o.q;return [side,Object.entries(levels).map(([price,q])=>({price:+price,q})).sort((a,b)=>side==='buy'?b.price-a.price:a.price-b.price).slice(0,20)]}))}));let users=Object.entries(s.users).map(([id,a])=>{let value=assets(s,id,t),base=a.daily?.base??value.equity;return {id,name:accounts[id],title:equippedTitle(s,id),...a,...value,score:value.equity-(a.rescueFunding||0),lifetimeBankruptcies:s.accounts[id].bankruptcies||0,creditLimit:id===u?creditLimit(s,id,t):undefined,dailyPnl:value.equity-base,dailyBase:base,dailyRealizedPnl:realized.get(id)?.missing?null:realized.get(id)?.total??0,available:available(s,id)}}).sort((a,b)=>b.score-a.score||b.equity-a.equity);return {month:s.month,cutoff:seasonEnd(s),test:s.month===TEST_MONTH,paused:s.paused,settled:s.settled,source:s.source,error:s.sourceError,markets:Object.fromEntries(REGIONS.map(r=>{let m=marketState(s,r);return [r,{source:m.source,error:m.sourceError,fresh:regionFresh(s,r,t),open:marketOpen(s,r,t),cutoff:marketCutoff(s,r),convergence:convergence(s,t,r),opens:Date.parse(s.month+'-01T00:00:00+08:00')+(s.staggered?REGION_OFFSET[r]:0)}]})),mm:s.mm,pool:s.pool,bank:s.bank,bankLoss:s.bankLoss,issued:s.issued,accounts,stocks,candidates:REGIONS.flatMap(r=>marketState(s,r).candidates.filter(c=>c.rank<=500).map(c=>({...c,region:r,ipoFloor:ipoFloor(c.rank)}))),ipos:s.ipos.map(a=>ipoView(s,a,u)),users,u,achievements:achievementRows(s,u),activeTitle:s.accounts[u]?.activeTitle??null,orders:u?s.orders.filter(o=>o.u===u):[],conditions:u?s.conditions.filter(c=>c.u===u):[],trades:s.trades.slice(-200).reverse().map(publicTrade),myTrades:u?s.trades.filter(t=>t.buyer===u||t.seller===u).slice(-100).reverse().map(publicTrade):[],history:s.history.filter(m=>m.month!==TEST_MONTH||s.staggered||t<TEST_PURGE_AT).map(({tradeLog,...m})=>m),now:t,settlementCap:SETTLEMENT_CAP,convergence:convergence(s,t),settings:s.settings};}
 export function admin(s,d,t){switch(d.action){case'inject':{let n=int(d.amount,-1e10,1e10);fail(s.mm+n>=0,'資金不足');cancel(s,o=>o.u==='mm');s.mm+=n;s.issued+=n;break}case'pool':{let n=int(d.amount,-1e10,1e10);fail(s.pool+n>=0,'資金不足');s.pool+=n;s.issued+=n;break}case'pause':s.paused=!!d.value;cancel(s,o=>o.u==='mm');break;case'halt':{let x=get(s,d.k);x.halt=!!d.value;cancel(s,o=>o.k===d.k);break}case'resolve':{let x=get(s,d.k);let r=stockRegion(x),c=marketState(s,r).candidates.find(c=>c.name===String(d.name)&&!c.ambiguous);fail(c,'新名稱不存在或同名');fail(!values(s.stocks).some(y=>y.id!==x.id&&stockRegion(y)===r&&rawStockName(y)===c.name&&['live','ipo'].includes(y.status)),'已有相同標的');x.rawName=c.name;x.name=displayStockName(c.name,r);x.rank=c.rank;x.ambiguous=false;x.absent=false;x.missing=0;break}case'shares':{let x=get(s,d.k),n=int(d.amount,-1000000,1000000);cancel(s,o=>o.k===d.k&&o.u==='mm');fail(x.inventory+n>=borrowReserved(s,x.id)&&x.supply+n>0,'庫存不足或已有借券委託');x.inventory+=n;x.supply+=n;x.initialInventory+=n;break}case'settings':{let spread=Number(d.spread);fail(Number.isFinite(spread)&&spread>=1&&spread<=30,'價差不合法');s.settings={spread:spread/100,lot:int(d.lot,1,10000),depth:5,sensitivity:int(d.sensitivity,1,500)/100,levelSpacing:s.settings.levelSpacing??.02};s.lastQuote=0;break;}case'early-list':{eligible(s,t);let keys=Array.isArray(d.keys)?[...new Set(d.keys.map(String))]:[String(d.k)];fail(keys.length>0&&keys.length<=20,'請選擇股票');let opened=[];for(let k of keys){let x=get(s,k);if(x.status==='live')continue;fail(marketOpen(s,stockRegion(x),t),'該區已休市或尚未開市');fail(regionFresh(s,stockRegion(x),t),'沒有該區最新完整快照');let a=s.ipos.find(a=>a.k===k&&a.status==='open');fail(a&&x.status==='ipo'&&!x.ambiguous&&!x.absent,'股票不在有效認購中');fail(!a.bids.length,'已有認購單，不可直接提前上市');opened.push(a);}for(let a of opened){a.end=t;ipoClose(s,a,t);}if(opened.length)quote(s,t,opened.map(a=>a.k));break;}case'quote':quote(s,t);break;case'settle':tick(s,t,{force:true});break;default:throw Error('未知管理操作')}audit(s,'管理員:'+d.action,{...d},t);}
 
 
