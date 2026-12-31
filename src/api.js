@@ -17,9 +17,14 @@ export async function handle(req,env,store,{internal=false,now=Date.now()}={}){
   const codeHash=code?await hash(code):path==='/api/login'?await hash(String(d.code||'')):'';
   const token=['/api/register','/api/login'].includes(path)?random(32):null;
   const tokenHash=token?await hash(token):null;
-  const result=store.transact(root=>{
-    E.prepareExchange(root,now);
-    if(path!=='/internal/sync')E.advanceExchange(root,now);
+  const readOnly=req.method==='GET';
+  const result=(readOnly&&store.read?store.read.bind(store):store.transact.bind(store))(root=>{
+    // Viewing the market must never advance time, accrue loans, or match orders.
+    // The one-minute cron and actual actions own all ledger mutations.
+    if(!readOnly){
+      E.prepareExchange(root,now);
+      if(path!=='/internal/sync')E.advanceExchange(root,now);
+    }
     let s=root;
     let selected=url.searchParams.get('season')||d.season;
     if(path!=='/internal/sync'&&!['/api/register','/api/login','/api/logout','/api/admin/reset','/api/trades','/api/state'].includes(path)&&selected){
