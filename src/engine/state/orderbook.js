@@ -39,7 +39,7 @@ export function cancel(s, selector) {
   s.orders = s.orders.filter((o) => !selector(o));
 }
 
-// Build once per immutable observation, never keep an index across fills.
+// Add newly resting quotes between observations. Rebuild after fills or cancellations.
 export function orderIndex(s) {
   const byUser = new Map(),
     byStock = new Map(),
@@ -47,12 +47,13 @@ export function orderIndex(s) {
     shares = new Map(),
     borrowed = new Map();
   const add = (map, key, q) => map.set(key, (map.get(key) || 0) + q);
-  for (const o of s.orders) {
-    if (o.q <= 0) continue;
+  function append(o) {
+    if (o.q <= 0) return;
     if (!byUser.has(o.u)) byUser.set(o.u, []);
     byUser.get(o.u).push(o);
     if (!byStock.has(o.k)) byStock.set(o.k, { buy: [], sell: [] });
     byStock.get(o.k)[o.side].push(o);
+    sorted.delete(byStock.get(o.k)[o.side]);
     add(locked, o.u, reserve(o));
     if (o.kind === 'short') add(borrowed, o.k, o.q);
     else if (o.side === 'sell') {
@@ -60,10 +61,12 @@ export function orderIndex(s) {
       add(shares.get(o.u), o.k, o.q);
     }
   }
+  const sorted = new Set();
+  for (const o of s.orders) append(o);
   for (const ipo of s.ipos)
     if (ipo.status === 'open') for (const b of ipo.bids) add(locked, b.u, b.q * b.price);
-  const sorted = new Set();
   return {
+    append,
     orders: (u) => byUser.get(u) || [],
     available: (u) => cash(s, u) - (locked.get(u) || 0),
     lockedShares: (u, k) => shares.get(u)?.get(k) || 0,

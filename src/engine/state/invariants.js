@@ -19,6 +19,8 @@ export function assertState(s) {
     s.mm >= 0 && s.pool >= 0 && (s.bank || 0) >= 0 && index.available('mm') >= 0,
     '系統資金不足',
   );
+  const held = new Map(),
+    borrowed = new Map();
   for (let [u, a] of Object.entries(s.users)) {
     fail(a.cash >= 0 && index.available(u) >= 0, '玩家資金不足');
     for (let l of loans(a))
@@ -29,9 +31,12 @@ export function assertState(s) {
           l.interest >= 0,
         '銀行貸款帳本不平衡',
       );
-    for (let [k, q] of Object.entries(a.hold))
+    for (let [k, q] of Object.entries(a.hold)) {
+      held.set(k, (held.get(k) || 0) + q);
       fail(q >= 0 && index.lockedShares(u, k) <= q, '玩家股票不足');
+    }
     for (let [k, z] of Object.entries(a.short)) {
+      borrowed.set(k, (borrowed.get(k) || 0) + z.q);
       let os = index.orders(u).filter((o) => o.kind === 'cover' && o.k === k);
       fail(
         sum(os.map((o) => o.q)) <= z.q &&
@@ -49,10 +54,7 @@ export function assertState(s) {
         index.lockedShares('mm', x.id) + index.borrowReserved(x.id) <= x.inventory,
       '造市庫存不足',
     );
-    fail(
-      x.inventory + sum(values(s.users).map((a) => a.hold[x.id] || 0)) === x.supply,
-      '股票帳本不平衡',
-    );
-    fail(x.loaned === sum(values(s.users).map((a) => a.short[x.id]?.q || 0)), '借券帳本不平衡');
+    fail(x.inventory + (held.get(x.id) || 0) === x.supply, '股票帳本不平衡');
+    fail(x.loaned === (borrowed.get(x.id) || 0), '借券帳本不平衡');
   }
 }

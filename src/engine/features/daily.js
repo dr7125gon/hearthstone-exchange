@@ -1,12 +1,14 @@
 import { HOUR, STEP } from '../core/constants.js';
+import { lazyMarketStats } from '../market/pricing.js';
 import { accountEquity } from '../market/valuation.js';
 
 // Persist the previous observed closing equity in Taipei time. Existing accounts
 // get a baseline on first observation after upgrade; no historical prices are invented.
 export function recordDaily(s, t) {
   const date = new Date(t + 8 * HOUR).toISOString().slice(0, 10);
+  const stats = lazyMarketStats(s);
   for (let [u, a] of Object.entries(s.users)) {
-    let equity = accountEquity(s, u, t);
+    let equity = accountEquity(s, u, t, stats);
     let d = a.daily;
     if (!d) a.daily = { date, base: equity, baseTime: t, last: equity, lastTime: t, history: [] };
     else if (d.date !== date) {

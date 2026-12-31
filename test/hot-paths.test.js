@@ -97,3 +97,46 @@ test('browser imports resolve without cycles or external packages', () => {
   walk(new URL('../public/app.js', import.meta.url));
   assert.ok(visited.has(new URL('../public/render.js', import.meta.url).href));
 });
+
+test('maker batches match individual routes across partial fills, repayments and resting quotes', () => {
+  const s = E.fresh(t),
+    u = E.addAccount(s, 'alice', 'h', t),
+    k = 'x';
+  s.stocks[k] = { id: k, status: 'live', inventory: 90, supply: 100, loaned: 0, volume: 0 };
+  s.users[u].hold[k] = 10;
+  s.users[u].basis[k] = 10;
+  s.users[u].financeLoans[k] = { ...E.newLoan(t), principal: 30, shares: 10 };
+  E.transfer(s, 'bank', u, 30);
+  s.orders.push({ id: E.id(s), u, k, side: 'sell', price: 20, q: 10, t });
+  const base = structuredClone(s),
+    batch = E.makerBatch(s, t);
+  for (const [side, price, q] of [
+    ['buy', 18, 5],
+    ['buy', 20, 1],
+    ['buy', 21, 12],
+    ['sell', 24, 5],
+    ['sell', 25, 4],
+  ]) {
+    const o = { u: 'mm', k, side, price, q, t };
+    batch.submit({ ...o, id: E.id(s) });
+    E.route(base, { ...o, id: E.id(base) }, t);
+    assert.deepEqual(s, base);
+    assert.equal(batch.budget(), E.available(s, 'mm'));
+    assert.equal(batch.inventory(s.stocks[k]), s.stocks[k].inventory - E.lockedShares(s, 'mm', k));
+    E.assertState(s);
+  }
+});
+test('unknown month names never resolve inherited properties as ledgers', () => {
+  const s = E.fresh(t);
+  E.prepareExchange(s, t);
+  for (const name of ['constructor', 'toString', 'unknown'])
+    assert.equal(E.ledgerFor(s, name), undefined);
+});
+test('clock observes a cash change even within the current daily sample interval', () => {
+  const s = E.fresh(t),
+    u = E.addAccount(s, 'alice', 'h', t);
+  E.advanceExchange(s, t);
+  assert.ok(idle(s, t));
+  E.transfer(s, 'mm', u, 10);
+  assert.equal(idle(s, t), false);
+});

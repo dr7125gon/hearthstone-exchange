@@ -49,7 +49,17 @@ export function tick(s, t, { force = false } = {}) {
   if (t >= seasonEnd(s)) {
     if (!s.settled) {
       try {
-        let closing = structuredClone(s);
+        // Settlement changes balances, orders and summaries, never historical
+        // entries or candidate lists. Keep the rollback draft limited to mutable data.
+        const { trades, audit, history, candidates, trailing, ...mutable } = s;
+        const closing = {
+          ...structuredClone(mutable),
+          trades,
+          audit: audit.slice(),
+          history: history.slice(),
+          candidates,
+        };
+        if (trailing) closing.trailing = trailing;
         closeSeason(closing, t, force);
         Object.assign(s, closing);
       } catch (e) {

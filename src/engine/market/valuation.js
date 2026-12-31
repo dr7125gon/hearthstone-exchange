@@ -34,7 +34,7 @@ export function safeEquity(s, u, t, stats) {
 }
 // Daily marks and titles only need equity. Skip sorting the order book and
 // building position reports unless the caller needs liquidation values.
-export const accountEquity = (s, u, t) => valueAccount(s, u, t, false);
+export const accountEquity = (s, u, t, stats) => valueAccount(s, u, t, false, stats);
 export const assets = (s, u, t = Date.now(), stats, index) =>
   valueAccount(s, u, t, true, stats, index);
 function valueAccount(s, u, t, details, stats, index) {

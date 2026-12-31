@@ -1,5 +1,6 @@
 import { isTestMonth } from '../core/policy.js';
 import { values, fail } from '../core/util.js';
+import { lazyMarketStats } from '../market/pricing.js';
 import { accountEquity } from '../market/valuation.js';
 
 const STOCK_ACHIEVEMENT = 100000,
@@ -19,9 +20,15 @@ const BANKRUPT_TITLES = [
 export function achievementBook(account) {
   return (account.achievementBook ??= { peak: 0, stocks: {} });
 }
-function rememberAchievementName(s, name) {
-  if (typeof name === 'string' && name.length && !s.achievementNames.includes(name))
+function rememberAchievementName(s, name, known) {
+  if (
+    typeof name === 'string' &&
+    name.length &&
+    !(known ? known.has(name) : s.achievementNames.includes(name))
+  ) {
+    known?.add(name);
     s.achievementNames.push(name);
+  }
 }
 function stockAchievementResult(s, u, name, kind, pnl, season, t) {
   if (!s.accounts[u] || typeof name !== 'string' || !Number.isFinite(pnl)) return;
@@ -68,16 +75,20 @@ export function restoreAchievements(s) {
   }
 }
 export function syncAchievements(s, t) {
+  const known = new Set(s.achievementNames);
   for (let x of values(s.stocks))
-    if (['live', 'delisted', 'settled'].includes(x.status)) rememberAchievementName(s, x.name);
+    if (['live', 'delisted', 'settled'].includes(x.status))
+      rememberAchievementName(s, x.name, known);
   if (s.achievementCursor !== s.trades.length) {
     let names = Object.fromEntries(values(s.stocks).map((x) => [x.id, x.name]));
-    for (let v of s.trades.slice(s.achievementCursor)) achievementTrade(s, v, names, s.month);
+    for (let i = s.achievementCursor; i < s.trades.length; i++)
+      achievementTrade(s, s.trades[i], names, s.month);
     s.achievementCursor = s.trades.length;
   }
+  const stats = lazyMarketStats(s);
   for (let [u, a] of Object.entries(s.users)) {
     let b = achievementBook(s.accounts[u]);
-    b.peak = Math.max(b.peak, accountEquity(s, u, t) - (a.rescueFunding || 0));
+    b.peak = Math.max(b.peak, accountEquity(s, u, t, stats) - (a.rescueFunding || 0));
     for (let [k, q] of Object.entries(a.hold)) {
       let x = s.stocks[k];
       if (!x || x.status !== 'live' || x.ambiguous || x.supply <= 0 || q <= 0) continue;

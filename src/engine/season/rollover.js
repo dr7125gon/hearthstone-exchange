@@ -74,7 +74,12 @@ export function prepareExchange(root, t) {
   if (month(t) > root.month) rollover(root, t);
   return root;
 }
-export const ledgerFor = (root, m) => (!m || m === root.month ? root : root.trailing?.[m]);
+export const ledgerFor = (root, m) =>
+  !m || m === root.month
+    ? root
+    : root.trailing && Object.hasOwn(root.trailing, m)
+      ? root.trailing[m]
+      : undefined;
 export function exchangeMonths(root, t) {
   return {
     current: root.month,

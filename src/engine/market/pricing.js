@@ -31,6 +31,16 @@ export function holdings(s) {
 }
 // Used only while holdings and ranks are fixed. Keep the stock iteration
 // order identical to scalar pricing so rounding near the cap stays stable.
+// Daily equity and achievement passes may need no estimates at all.
+// Defer the aggregate until the first position needs a settlement mark.
+export function lazyMarketStats(s) {
+  let stats;
+  return {
+    get total() {
+      return (stats ??= marketStats(s)).total;
+    },
+  };
+}
 export function marketStats(s) {
   const shares = holdings(s);
   let total = 0;

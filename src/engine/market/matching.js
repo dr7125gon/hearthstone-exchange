@@ -9,7 +9,14 @@ import {
   collateral,
   proceeds,
 } from '../state/ledger.js';
-import { reserve, available, lockedShares, borrowReserved, book } from '../state/orderbook.js';
+import {
+  reserve,
+  available,
+  lockedShares,
+  borrowReserved,
+  book,
+  orderIndex,
+} from '../state/orderbook.js';
 import { repayOnSale } from '../state/loans.js';
 
 export function execute(s, k, buyer, seller, q, price, t, kind = 'trade') {
@@ -152,10 +159,28 @@ function fillOrder(s, buyer, seller, q, price, t) {
           : 'trade',
   });
 }
+// The maker submits many quotes in one uninterrupted batch. Orders that
+// cross still use the normal matching loop, including synchronous repayments.
+export function makerBatch(s, t) {
+  let index = orderIndex(s);
+  return {
+    budget: () => index.available('mm'),
+    inventory: (x) => x.inventory - index.lockedShares('mm', x.id) - index.borrowReserved(x.id),
+    submit(o) {
+      const side = o.side === 'buy' ? 'sell' : 'buy';
+      const opposite = index.book(o.k, side);
+      const filled = match(s, o, t, false, false, opposite, index);
+      if (filled) index = orderIndex(s);
+      else if (o.q > 0) index.append(o);
+    },
+  };
+}
 export function route(s, o, t, market = false, ioc = false) {
-  const initial = o.q;
+  return match(s, o, t, market, ioc, book(s, o.k, o.side === 'buy' ? 'sell' : 'buy'));
+}
+function match(s, o, t, market, ioc, opposite, index) {
   let filled = 0;
-  for (const a of book(s, o.k, o.side === 'buy' ? 'sell' : 'buy')) {
+  for (const a of opposite) {
     if (a.u === o.u) continue;
     if (!market && (o.side === 'buy' ? a.price > o.price : a.price < o.price)) break;
     let lo = 0,
@@ -174,7 +199,7 @@ export function route(s, o, t, market = false, ioc = false) {
     filled += lo;
     if (!o.q) break;
   }
-  s.orders = s.orders.filter((a) => a.q > 0);
+  if (filled || !index) s.orders = s.orders.filter((a) => a.q > 0);
   if (!market && !ioc && o.q) {
     // Price improvement on short sales can consume extra margin. Only rest the affordable remainder.
     if (o.kind === 'short')
@@ -184,7 +209,10 @@ export function route(s, o, t, market = false, ioc = false) {
         get(s, o.k).inventory - lockedShares(s, 'mm', o.k) - borrowReserved(s, o.k),
       );
     if (o.q > 0) {
-      fail(available(s, o.u) >= reserve(o), '可用資金不足');
+      fail(
+        (index && !filled ? index.available(o.u) : available(s, o.u)) >= reserve(o),
+        '可用資金不足',
+      );
       s.orders.push(o);
     }
   }

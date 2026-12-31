@@ -1,10 +1,10 @@
 import { seasonEnd, marketOpen } from '../core/time.js';
 import { values, stockRegion, sum, id } from '../core/util.js';
 import { regionFresh } from '../state/regions.js';
-import { available, active, lockedShares, borrowReserved, cancel } from '../state/orderbook.js';
+import { available, active, cancel } from '../state/orderbook.js';
 import { get } from '../state/ledger.js';
-import { ref, mark } from '../market/pricing.js';
-import { route } from '../market/matching.js';
+import { ref, mark, lazyMarketStats } from '../market/pricing.js';
+import { makerBatch } from '../market/matching.js';
 
 const BACKSTOP_LOT = 20,
   BACKSTOP_BID = 0.8,
@@ -54,37 +54,42 @@ function freeMakerCash(s, needed) {
 export function ensureBackstop(s, t, only = null) {
   let stocks = makerStocks(s, t, only);
   if (!stocks.length) return;
-  const has = (k, side) => active(s).some((o) => o.u === 'mm' && o.k === k && o.side === side);
-  let missing = stocks
-    .filter((x) => !has(x.id, 'buy'))
-    .map((x) => ({ x, price: Math.max(1, Math.floor(mark(s, x.id, t) * BACKSTOP_BID)) }));
+  const bids = new Set(),
+    asks = new Set();
+  for (const o of s.orders) if (o.u === 'mm' && o.q > 0) (o.side === 'buy' ? bids : asks).add(o.k);
+  const missingBids = stocks.filter((x) => !bids.has(x.id)),
+    missingAsks = stocks.filter((x) => !asks.has(x.id));
+  if (!missingBids.length && !missingAsks.length) return;
+  const stats = lazyMarketStats(s);
+  let missing = missingBids.map((x) => ({
+    x,
+    price: Math.max(1, Math.floor(mark(s, x.id, t, stats) * BACKSTOP_BID)),
+  }));
   // Reserve enough for the backup bids whenever possible by reducing existing
   // deeper maker bids. If capital is severely scarce, quotes can be even farther away.
-  if (missing.length) freeMakerCash(s, sum(missing.map((o) => o.price * BACKSTOP_LOT)));
+  let needed = sum(missing.map((o) => o.price * BACKSTOP_LOT));
+  if (missing.length) freeMakerCash(s, needed);
+  const batch = makerBatch(s, t);
   for (let i = 0; i < missing.length; i++) {
     let { x, price } = missing[i],
-      budget = Math.max(0, available(s, 'mm')),
-      remaining = missing.slice(i);
+      budget = Math.max(0, batch.budget());
     if (!budget) break;
-    let needed = sum(remaining.map((o) => o.price * BACKSTOP_LOT)),
-      allocation =
-        budget >= needed
-          ? price * BACKSTOP_LOT
-          : Math.max(1, Math.floor(budget / remaining.length));
+    let allocation =
+      budget >= needed
+        ? price * BACKSTOP_LOT
+        : Math.max(1, Math.floor(budget / (missing.length - i)));
+    needed -= price * BACKSTOP_LOT;
     if (allocation < 1) continue;
     price = Math.min(price, allocation);
     let q = Math.min(BACKSTOP_LOT, Math.floor(allocation / price));
     if (q > 0)
-      route(s, { id: id(s), u: 'mm', k: x.id, side: 'buy', price, q, t, backstop: true }, t);
+      batch.submit({ id: id(s), u: 'mm', k: x.id, side: 'buy', price, q, t, backstop: true });
   }
-  for (let x of stocks.filter((x) => !has(x.id, 'sell'))) {
+  for (let x of missingAsks) {
     let price = Math.max(2, Math.ceil(mark(s, x.id, t) * BACKSTOP_ASK)),
-      q = Math.min(
-        BACKSTOP_LOT,
-        x.inventory - lockedShares(s, 'mm', x.id) - borrowReserved(s, x.id),
-      );
+      q = Math.min(BACKSTOP_LOT, batch.inventory(x));
     if (q > 0)
-      route(s, { id: id(s), u: 'mm', k: x.id, side: 'sell', price, q, t, backstop: true }, t);
+      batch.submit({ id: id(s), u: 'mm', k: x.id, side: 'sell', price, q, t, backstop: true });
   }
 }
 export function quote(s, t, only = null) {
@@ -92,18 +97,20 @@ export function quote(s, t, only = null) {
   if (s.paused || s.settled || t >= seasonEnd(s)) return;
   let stocks = makerStocks(s, t, only);
   ensureBackstop(s, t, only);
+  const batch = makerBatch(s, t);
   for (let i = 0; i < s.settings.depth; i++) {
+    const stats = lazyMarketStats(s);
     let spread = s.settings.spread / 2 + i * s.settings.levelSpacing,
       lot = s.settings.lot * (i + 1);
     let plan = stocks.map((x) => {
-      let base = mark(s, x.id, t),
+      let base = mark(s, x.id, t, stats),
         bp = Math.max(1, Math.floor(base * (1 - spread))),
         ap = Math.max(bp + 1, Math.ceil(base * (1 + spread)));
       return { x, bp, ap, q: 0 };
     });
     // Fund the nearest price layer first across all stocks. If the cash pool cannot
     // fund the entire layer, reduce every stock's lot equally rather than let rank order exhaust cash.
-    let budget = Math.max(0, available(s, 'mm')),
+    let budget = Math.max(0, batch.budget()),
       needed = sum(plan.map((a) => a.bp * lot)),
       ratio = needed ? Math.min(1, budget / needed) : 0;
     for (let a of plan) a.q = Math.floor(lot * ratio);
@@ -114,11 +121,11 @@ export function quote(s, t, only = null) {
         left -= a.bp;
       }
     for (let { x, bp, ap, q } of plan) {
-      let buy = Math.min(q, Math.floor(available(s, 'mm') / bp));
-      if (buy > 0) route(s, { id: id(s), u: 'mm', k: x.id, side: 'buy', price: bp, q: buy, t }, t);
-      let sell = Math.min(lot, x.inventory - lockedShares(s, 'mm', x.id) - borrowReserved(s, x.id));
+      let buy = Math.min(q, Math.floor(batch.budget() / bp));
+      if (buy > 0) batch.submit({ id: id(s), u: 'mm', k: x.id, side: 'buy', price: bp, q: buy, t });
+      let sell = Math.min(lot, batch.inventory(x));
       if (sell > 0)
-        route(s, { id: id(s), u: 'mm', k: x.id, side: 'sell', price: ap, q: sell, t }, t);
+        batch.submit({ id: id(s), u: 'mm', k: x.id, side: 'sell', price: ap, q: sell, t });
     }
   }
   if (!only) s.lastQuote = t;
