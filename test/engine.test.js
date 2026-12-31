@@ -471,3 +471,26 @@ test('maker refreshes live book in one minute without creating funds',()=>{
  E.tick(s,end+59000);assert.equal(s.lastQuote,prev);
  E.tick(s,end+60000);assert.equal(s.lastQuote,end+60000);assert.equal(s.issued,issued);E.assertState(s);
 });
+
+test('test launch directly lists each eligible NA and EU top 100 once without money or fake trades',()=>{
+ let {s,a,names}=setup();s.testTop100Enabled=true;
+ for(let region of ['NA','EU'])E.applySnapshot(s,{region,end:t,season:158,names},t);
+ let issued=s.issued,bank=s.bank,pool=s.pool,mm=s.mm;
+ assert.equal(E.listTestRegionalTop100(s,t),200);assert.equal(Object.values(s.stocks).filter(x=>x.status==='live').length,200);
+ assert.equal(s.trades.length,0);assert.equal(s.issued,issued);assert.equal(s.mm,mm);assert.equal(s.pool,pool);assert.equal(s.bank,bank);
+ assert.ok(Object.values(s.stocks).every(x=>x.inventory===10000&&x.last===null));
+ assert.equal(E.listTestRegionalTop100(s,t),0);assert.equal(Object.keys(s.stocks).length,200);E.assertState(s);
+});
+test('test-only direct listing never applies to official season, including enabled configuration',()=>{
+ let ft=Date.parse('2027-01-02T12:00:00+08:00'),{s,a,b,names}=setupAt(ft);s.testTop100Enabled=true;
+ E.applySnapshot(s,{region:'NA',end:ft,season:159,names},ft);E.applySnapshot(s,{region:'EU',end:ft,season:159,names},ft);
+ assert.equal(E.listTestRegionalTop100(s,ft),0);assert.equal(Object.keys(s.stocks).length,0);
+ let i=E.propose(s,a,'P100',ft,'NA');assert.equal(i.status,'pending');assert.equal(E.propose(s,b,'P100',ft,'NA').status,'open');E.assertState(s);
+});
+test('test direct listing skips unresolved same-name ranks and honors already submitted bids',()=>{
+ let {s,a,names}=setup(),na=names.slice();na[1]='Rex';na[50]='Rex';E.applySnapshot(s,{region:'NA',end:t,season:158,names:na},t);
+ let i=E.propose(s,a,'P100',t,'NA');E.bid(s,a,{id:i.id,price:i.floor,q:1},t);
+ s.testTop100Enabled=true;assert.equal(E.listTestRegionalTop100(s,t),99);
+ assert.equal(s.users[a].hold[i.k],1);assert.equal(s.trades.length,1);
+ assert.equal(Object.values(s.stocks).filter(x=>x.rawName==='Rex').length,1);E.assertState(s);
+});
