@@ -1,0 +1,27 @@
+import fs from 'node:fs';
+import {execFileSync} from 'node:child_process';
+const root=new URL('../',import.meta.url);
+const read=p=>fs.readFileSync(new URL(p,root),'utf8');
+const write=(p,s)=>fs.writeFileSync(new URL(p,root),s);
+fs.mkdirSync(new URL('docs/',root),{recursive:true});
+let html=read('public/index.html').replace('href="/style.css"','href="./style.css"').replace('src="/app.js?v=quota-60s"','src="./app.js?v=backup-1"').replace('全球 · 標準交易所','獨立備援 · 標準交易所').replace('<main>','<main><section id="backupBanner" class="panel" style="border-color:#d6aa4d;margin-bottom:12px"><strong>獨立備援交易所</strong><p id="backupStatus">正在確認備援帳本，尚未啟用前不會接受交易。</p><a href="https://hearthstone-exchange.dr7125gon444.workers.dev/">原交易所</a></section>').replace('<script type="module"','<script src="./backend-config.js"></script><script type="module"');
+write('docs/index.html',html);write('docs/style.css',read('public/style.css'));
+let app=read('public/app.js');
+const start=app.indexOf('async function api('),end=app.indexOf('\nasync function action(',start);
+if(start<0||end<0)throw Error('Frontend API changed');
+app=app.slice(0,start)+`const BACKUP_API=String(window.BACKUP_API_URL||'').replace(/\\/$/,'');
+const backupToken=()=>sessionStorage.getItem('hearthstone_backup_session')||'';
+async function api(route,data,admin=false){
+ if(!BACKUP_API){$('backupStatus').textContent='等待管理員設定獨立資料庫。原交易所資料不會被重置。';throw Error('備援後端尚未設定');}
+ let r=await fetch(BACKUP_API+'/api/'+route,{method:data===undefined?'GET':'POST',credentials:'omit',headers:{...(data!==undefined?{'content-type':'application/json'}:{}),...(backupToken()?{'x-exchange-session':backupToken()}:{}),...(admin?{'x-admin-key':adminKey}:{})},...(data!==undefined?{body:JSON.stringify({...data,season:S?.month})}:{})});
+ let j;try{j=await r.json()}catch{throw Error('備援服務回傳異常（HTTP '+r.status+'）')}
+ if(!r.ok){if(route.startsWith('state'))$('backupStatus').textContent=j.error||'備援服務無法連線';throw Error(j.error||'HTTP '+r.status);}
+ if(j.backupSession){sessionStorage.setItem('hearthstone_backup_session',j.backupSession);delete j.backupSession;}
+ if(route==='logout')sessionStorage.removeItem('hearthstone_backup_session');
+ if(route.startsWith('state'))$('backupStatus').textContent=(j.backupEnabled?'交易開放':'待命模式：不可交易')+' · '+(j.backupMode==='isolated'?'獨立緊急帳本，不會合併原站':'移轉帳本，原站不得同時交易');
+ return j;
+}`+app.slice(end);
+write('docs/app.js',app);
+if(!fs.existsSync(new URL('docs/backend-config.js',root)))write('docs/backend-config.js',"// Public endpoint only. Never put admin or service-role keys here.\nwindow.BACKUP_API_URL = '';\n");
+write('docs/.nojekyll','');
+execFileSync(new URL('node_modules/.bin/esbuild',root).pathname,['backup/edge.mjs','--bundle','--format=esm','--platform=neutral','--outfile=backup/deploy-edge.js'],{cwd:root,stdio:'inherit'});
