@@ -4,7 +4,7 @@ import { seasonEnd, marketCutoff } from '../core/time.js';
 import { marketState } from '../state/regions.js';
 import { accrueBank, bankDebt, payAll } from '../state/loans.js';
 import { cancel } from '../state/orderbook.js';
-import { held, weight, settlementRate } from '../market/pricing.js';
+import { holdings, weight, settlementRate } from '../market/pricing.js';
 import { transfer, get, releaseShort } from '../state/ledger.js';
 import { logBankruptcy, writeOff } from '../features/risk.js';
 import { REGIONS } from '../core/constants.js';
@@ -53,7 +53,8 @@ function settlePositions(s, t, force) {
   for (let c of s.conditions.filter((c) => c.status === 'waiting')) c.status = 'cancelled';
   let listed = values(s.stocks).filter((x) => ['live', 'delisted'].includes(x.status));
   let valid = listed.filter((x) => x.status === 'live' && !x.absent && !x.ambiguous);
-  let denom = sum(valid.map((x) => held(s, x.id) * weight(x.rank)));
+  const shares=holdings(s);
+  let denom = sum(valid.map((x) => shares(x.id) * weight(x.rank)));
   let rates = Object.fromEntries(listed.map((x) => [x.id, 0]));
   for (let x of valid)
     rates[x.id] = settlementRate(s.pool, denom || weight(x.rank)) * weight(x.rank);
@@ -63,7 +64,7 @@ function settlePositions(s, t, force) {
     region: stockRegion(x),
     rank: x.absent || x.ambiguous || x.status === 'delisted' ? null : x.rank,
     price: rates[x.id],
-    shares: held(s, x.id),
+    shares: shares(x.id),
     status:
       x.status === 'delisted'
         ? 'delisted'

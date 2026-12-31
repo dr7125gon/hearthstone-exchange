@@ -30,14 +30,45 @@ export function borrowReserved(s, k) {
 export const coverOrders = (s, u, k) =>
   s.orders.filter((o) => o.q > 0 && o.u === u && o.k === k && o.kind === 'cover');
 export const available = (s, u) => cash(s, u) - lockedCash(s, u);
+const priority=side=>(a,b)=>(side==='buy'?b.price-a.price:a.price-b.price)||Number(a.id)-Number(b.id);
 export function book(s, k, side) {
   return s.orders
     .filter((o) => o.q > 0 && o.k === k && o.side === side)
-    .sort(
-      (a, b) =>
-        (side === 'buy' ? b.price - a.price : a.price - b.price) || Number(a.id) - Number(b.id),
-    );
+    .sort(priority(side));
 }
 export function cancel(s, selector) {
   s.orders = s.orders.filter((o) => !selector(o));
+}
+
+// Build once per immutable observation, never keep an index across fills.
+export function orderIndex(s) {
+ const byUser=new Map(),byStock=new Map(),locked=new Map(),shares=new Map(),borrowed=new Map();
+ const add=(map,key,q)=>map.set(key,(map.get(key)||0)+q);
+ for(const o of s.orders){
+  if(o.q<=0)continue;
+  if(!byUser.has(o.u))byUser.set(o.u,[]);
+  byUser.get(o.u).push(o);
+  if(!byStock.has(o.k))byStock.set(o.k,{buy:[],sell:[]});
+  byStock.get(o.k)[o.side].push(o);
+  add(locked,o.u,reserve(o));
+  if(o.kind==='short')add(borrowed,o.k,o.q);
+  else if(o.side==='sell'){
+   if(!shares.has(o.u))shares.set(o.u,new Map());
+   add(shares.get(o.u),o.k,o.q);
+  }
+ }
+ for(const ipo of s.ipos)if(ipo.status==='open')for(const b of ipo.bids)add(locked,b.u,b.q*b.price);
+ const sorted=new Set();
+ return {
+  orders:u=>byUser.get(u)||[],
+  available:u=>cash(s,u)-(locked.get(u)||0),
+  lockedShares:(u,k)=>shares.get(u)?.get(k)||0,
+  borrowReserved:k=>borrowed.get(k)||0,
+  book(k,side){
+   const list=byStock.get(k)?.[side];
+   if(!list)return [];
+   if(!sorted.has(list)){list.sort(priority(side));sorted.add(list);}
+   return list;
+  }
+ };
 }

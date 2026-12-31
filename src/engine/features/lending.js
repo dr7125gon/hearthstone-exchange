@@ -10,11 +10,11 @@ import { available, book } from '../state/orderbook.js';
 import { route } from '../market/matching.js';
 import { assertState } from '../state/invariants.js';
 
-export function creditLimit(s, u, t) {
+export function creditLimit(s, u, t,stats) {
   let a = s.users[u];
   return Math.max(
     0,
-    Math.min(s.bank, Math.floor(Math.max(0, safeEquity(s, u, t)) * 0.5) - due(a.creditLoan)),
+    Math.min(s.bank, Math.floor(Math.max(0, safeEquity(s, u, t,stats)) * 0.5) - due(a.creditLoan)),
   );
 }
 export function borrowCredit(s, u, amount, t) {

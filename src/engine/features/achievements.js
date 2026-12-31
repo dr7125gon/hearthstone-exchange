@@ -88,6 +88,7 @@ export function syncAchievements(s, t) {
     }
   }
 }
+const stockTitle=(name,kind)=>name+(kind==='fan'?'的粉絲':kind==='anti'?'的黑粉':'的大股東');
 export function achievementRows(s, u) {
   let account = s.accounts[u],
     b = account?.achievementBook || { peak: 0, stocks: {} },
@@ -119,7 +120,7 @@ export function achievementRows(s, u) {
         direction = kind === 'fan' ? '做多' : '放空';
       rows.push({
         id,
-        title: name + (kind === 'fan' ? '的粉絲' : kind === 'anti' ? '的黑粉' : '的大股東'),
+        title:stockTitle(name,kind),
         category: kind,
         name,
         target: kind === 'shareholder' ? SHAREHOLDER_PERCENT : STOCK_ACHIEVEMENT,
@@ -134,16 +135,25 @@ export function achievementRows(s, u) {
     }
   return rows;
 }
+function unlockedTitle(s,u,id){
+ const account=s.accounts[u],book=account?.achievementBook;
+ if(!account)return null;
+ for(const [target,title] of WEALTH_TITLES)if(id==='wealth:'+target)return book?.peak>=target?title:null;
+ for(const [target,title] of BANKRUPT_TITLES)if(id==='bankrupt:'+target)return account.bankruptcies>=target?title:null;
+ const colon=id.indexOf(':'),kind=id.slice(0,colon),name=id.slice(colon+1);
+ if(!['fan','anti','shareholder'].includes(kind)||book?.stocks[id]?.earnedAt==null||!s.achievementNames.includes(name))return null;
+ return stockTitle(name,kind);
+}
 export function equippedTitle(s, u) {
   let selected = s.accounts[u]?.activeTitle;
   if (!selected) return null;
-  return achievementRows(s, u).find((r) => r.id === selected && r.unlocked)?.title ?? null;
+  return unlockedTitle(s,u,selected);
 }
 export function selectTitle(s, u, title, t) {
   fail(s.accounts[u], '請先登入');
   syncAchievements(s, t);
   title = String(title ?? '');
-  fail(!title || achievementRows(s, u).some((r) => r.id === title && r.unlocked), '尚未解鎖該稱號');
+  fail(!title || unlockedTitle(s,u,title), '尚未解鎖該稱號');
   s.accounts[u].activeTitle = title || null;
 }
 

@@ -1,9 +1,10 @@
 import { sum, values, invariant as fail } from '../core/util.js';
-import { available, lockedShares, coverOrders, active, borrowReserved } from './orderbook.js';
+import { orderIndex } from './orderbook.js';
 import { loans } from './loans.js';
 
 export function assertState(s) {
   for (let old of Object.values(s.trailing || {})) assertState(old);
+  const index=orderIndex(s);
   let total =
     s.mm +
     s.pool +
@@ -14,9 +15,9 @@ export function assertState(s) {
       ),
     );
   fail(total === s.issued, '資金帳本不平衡 ' + total + ' / ' + s.issued);
-  fail(s.mm >= 0 && s.pool >= 0 && (s.bank || 0) >= 0 && available(s, 'mm') >= 0, '系統資金不足');
+  fail(s.mm >= 0 && s.pool >= 0 && (s.bank || 0) >= 0 && index.available('mm') >= 0, '系統資金不足');
   for (let [u, a] of Object.entries(s.users)) {
-    fail(a.cash >= 0 && available(s, u) >= 0, '玩家資金不足');
+    fail(a.cash >= 0 && index.available(u) >= 0, '玩家資金不足');
     for (let l of loans(a))
       fail(
         Number.isSafeInteger(l.principal) &&
@@ -26,9 +27,9 @@ export function assertState(s) {
         '銀行貸款帳本不平衡',
       );
     for (let [k, q] of Object.entries(a.hold))
-      fail(q >= 0 && lockedShares(s, u, k) <= q, '玩家股票不足');
+      fail(q >= 0 && index.lockedShares(u, k) <= q, '玩家股票不足');
     for (let [k, z] of Object.entries(a.short)) {
-      let os = coverOrders(s, u, k);
+      let os=index.orders(u).filter(o=>o.kind==='cover'&&o.k===k);
       fail(
         sum(os.map((o) => o.q)) <= z.q &&
           sum(os.map((o) => o.c)) <= z.collateral &&
@@ -36,12 +37,12 @@ export function assertState(s) {
         '回補鎖定額不平衡',
       );
     }
-    for (let o of active(s).filter((o) => o.u === u && o.kind === 'cover'))
+    for (let o of index.orders(u).filter(o=>o.kind==='cover'))
       fail(!!a.short[o.k], '回補委託無空單');
   }
   for (let x of values(s.stocks).filter((x) => ['live', 'ipo'].includes(x.status))) {
     fail(
-      x.inventory >= 0 && lockedShares(s, 'mm', x.id) + borrowReserved(s, x.id) <= x.inventory,
+      x.inventory >= 0 && index.lockedShares('mm', x.id) + index.borrowReserved(x.id) <= x.inventory,
       '造市庫存不足',
     );
     fail(
