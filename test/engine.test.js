@@ -274,3 +274,50 @@ test('backstop never quotes when there is no cash or inventory and respects stal
  let {s,a,k,end}=listing();E.admin(s,{action:'inject',amount:-s.mm},end);E.ensureBackstop(s,end);assert.equal(s.orders.some(o=>o.u==='mm'&&o.side==='buy'),false);E.assertState(s);
  s.orders=[];E.ensureBackstop(s,end+31*60000);assert.equal(s.orders.length,0);E.assertState(s);
 });
+
+
+test('bank migration adds exactly one bank capital allocation per existing user',()=>{
+ let {s,a}=setup();delete s.bankVersion;s.issued-=s.bank;delete s.bank;let before=s.issued;
+ E.migrateBank(s,t);assert.equal(s.bank,2000000);assert.equal(s.issued,before+2000000);
+ E.migrateBank(s,t);assert.equal(s.issued,before+2000000);assert.equal(E.view(s,a,t).users.find(x=>x.id===a).creditLimit,500000);E.assertState(s);
+});
+test('credit cannot recursively inflate net assets; time accrual and repayment conserve cash',()=>{
+ let {s,a}=setup(),bank=s.bank,issued=s.issued;
+ E.borrowCredit(s,a,500000,t);assert.equal(E.assets(s,a,t).equity,1000000);assert.equal(s.bank,bank-500000);
+ assert.throws(()=>E.borrowCredit(s,a,1,t));E.accrueBank(s,t+86400000);assert.equal(s.users[a].creditLoan.interest,5000);
+ E.repayBank(s,a,{kind:'credit',amount:505000},t+86400000);assert.equal(s.users[a].creditLoan,null);assert.equal(s.bank,bank+5000);assert.equal(s.issued,issued);E.assertState(s);
+});
+test('finance disburses only for actual fills and sale repays bank debt',()=>{
+ let {s,a,b,k,end}=listing(),bank=s.bank,issued=s.issued;
+ assert.equal(E.financeBuy(s,b,{k,q:10,type:'limit',price:1},end),0);assert.equal(s.bank,bank);
+ let n=E.financeBuy(s,b,{k,q:10,type:'market'},end);assert.equal(n,10);
+ let l=s.users[b].financeLoans[k],trade=s.trades.at(-1);assert.equal(l.principal,Math.floor(trade.q*trade.price/2));
+ assert.equal(s.bank,bank-l.principal);assert.equal(l.shares,10);E.assertState(s);
+ E.order(s,b,{k,side:'sell',type:'market',q:10},end);assert.equal(s.users[b].financeLoans[k],undefined);assert.equal(s.bank,bank);assert.equal(s.issued,issued);E.assertState(s);
+});
+test('overdue credit liquidation and bankruptcy, revival penalizes competition score',()=>{
+ let {s,a}=setup();E.borrowCredit(s,a,500000,t);let issued=s.issued;
+ s.mm+=s.users[a].cash-25000;s.users[a].cash=25000;E.bankRisk(s,t);
+ assert.equal(s.users[a].bankrupt,false);assert.equal(s.users[a].marginCall.deadline,t+E.MARGIN_GRACE);
+ E.bankRisk(s,t+E.MARGIN_GRACE);assert.equal(s.users[a].bankrupt,true);assert.equal(s.bankLoss,475000);assert.equal(s.accounts[a].bankruptcies,1);E.assertState(s);
+ E.revive(s,a,t+E.MARGIN_GRACE);assert.equal(s.users[a].cash,1000000);assert.equal(s.issued,issued+1000000);
+ assert.equal(E.view(s,a,t+E.MARGIN_GRACE).users.find(x=>x.id===a).score,0);assert.equal(s.users[a].bankruptcies,1);E.assertState(s);
+});
+test('month settlement repays bank debt and resets seasonal rescue penalty',()=>{
+ let {s,a,names}=setup();E.borrowCredit(s,a,300000,t);let c=E.cutoff(s.month);
+ E.applySnapshot(s,{end:c-300000,season:158,names},c-300000);E.tick(s,c);
+ let h=s.history.at(-1),r=h.results.find(x=>x.u===a);
+ assert.equal(r.cash,1000000-3500);assert.equal(h.finalBank,2003500);assert.equal(s.users[a].cash,1000000);assert.equal(s.users[a].creditLoan,null);assert.equal(s.bank,2000000);E.assertState(s);
+});
+test('overdue finance sells only a portion against actual bids before insolvency',()=>{
+ let {s,a,b,k,end}=listing();
+ assert.equal(E.financeBuy(s,b,{k,q:10,type:'market'},end),10);
+ s.mm+=s.users[b].cash;s.users[b].cash=0;
+ s.stocks[k].last=65; // simulate adverse previous trade; actual execution still needs real bid
+ let loan=s.users[b].financeLoans[k].principal;
+ assert.ok(loan>455&&loan<650);
+ E.bankRisk(s,end);assert.ok(s.users[b].marginCall);
+ let n=s.trades.length;E.bankRisk(s,end+E.MARGIN_GRACE);
+ assert.ok(s.trades.length>n);assert.ok((s.users[b].hold[k]||0)<10);assert.ok((s.users[b].hold[k]||0)>0);
+ assert.equal(s.users[b].bankrupt,false);assert.ok((s.users[b].financeLoans[k]?.principal||0)<loan);E.assertState(s);
+});
