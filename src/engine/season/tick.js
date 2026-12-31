@@ -1,0 +1,38 @@
+import {upgradeQuoteSettings,QUOTE_STEP,quote,ensureBackstop} from "../features/maker.js";
+import {migrateTradePnl,migrateBank,isolateTestRecords,purgeTestRecords,listTestRegionalTop100} from "./legacy.js";
+import {accrueBank} from "../state/loans.js";
+import {syncAchievements} from "../features/achievements.js";
+import {cancel} from "../state/orderbook.js";
+import {marketOpen,seasonEnd,month} from "../core/time.js";
+import {stockRegion} from "../core/util.js";
+import {settle} from "./settle.js";
+import {TEST_MONTH,TEST_PURGE_AT} from "../core/constants.js";
+import {newSeason} from "./rollover.js";
+import {recordDaily} from "../features/daily.js";
+import {regionFresh} from "../state/regions.js";
+import {ipoClose} from "../features/ipo.js";
+import {runConditions} from "../features/conditions.js";
+import {risk,bankRisk} from "../features/risk.js";
+
+export function tick(s,t,{force=false}={}){
+ upgradeQuoteSettings(s);migrateTradePnl(s);migrateBank(s,t);accrueBank(s,t);isolateTestRecords(s,t);purgeTestRecords(s,t);syncAchievements(s,t);
+ if(s.staggered){
+  cancel(s,o=>!marketOpen(s,stockRegion(s.stocks[o.k]),t));
+  for(let a of s.ipos.filter(a=>['open','pending'].includes(a.status)&&!marketOpen(s,stockRegion(a),t))){a.status='cancelled';a.bids=[];if(a.k&&s.stocks[a.k]?.status==='ipo')s.stocks[a.k].status='cancelled';}
+  for(let c of s.conditions.filter(c=>c.status==='waiting'&&!marketOpen(s,stockRegion(s.stocks[c.k]),t)))c.status='cancelled';
+ }
+ if(t>=seasonEnd(s)){
+  if(!s.settled){try{let closing=structuredClone(s);settle(closing,t,force);Object.assign(s,closing)}catch(e){
+   // Only the disposable test season may be abandoned after the 30-minute deadline.
+   if(!s.staggered&&s.month===TEST_MONTH&&t>=TEST_PURGE_AT){newSeason(s,t);return;}
+   s.sourceError=e.message;return;
+  }}
+  if(!s.staggered&&month(t)!==s.month)newSeason(s,t);
+  return;
+ }
+ recordDaily(s,t);
+ listTestRegionalTop100(s,t);
+ for(let a of s.ipos.filter(a=>a.status==='open'&&t>=a.end&&marketOpen(s,stockRegion(a),t)&&regionFresh(s,stockRegion(a),t)))ipoClose(s,a,t);
+ if(!s.paused){cancel(s,o=>o.u==='mm'&&!regionFresh(s,stockRegion(s.stocks[o.k]),t));if(t-s.lastQuote>=QUOTE_STEP)quote(s,t);runConditions(s,t);risk(s,t);bankRisk(s,t);ensureBackstop(s,t);}
+ recordDaily(s,t);syncAchievements(s,t);
+}
