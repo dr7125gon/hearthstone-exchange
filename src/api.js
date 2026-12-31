@@ -54,6 +54,7 @@ export async function handle(req,env,store,{internal=false,now=Date.now()}={}){
       case'/api/finance-buy':filled=E.financeBuy(s,u,d,now);break;
       case'/api/declare-bankruptcy':E.declareBankruptcy(s,u,now);break;
       case'/api/revive':E.revive(s,u,now);break;
+      case'/api/title':E.selectTitle(s,u,d.title,now);break;
       default:throw Error('找不到功能');
     }
     E.tick(s,now);
