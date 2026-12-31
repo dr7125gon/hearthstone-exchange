@@ -1,0 +1,20 @@
+const ui = {
+  achievementFilter: 'all',
+  achievementCategory: 'all',
+  achievementSearch: '',
+  showInactiveAchievements: false,
+  openHistoryMonths: new Set(),
+  renderedStock: null,
+  seasonChoice: 'auto',
+  S: null,
+  page: 'market',
+  marketRegion: 'AP',
+  selected: null,
+  player: null,
+  search: '',
+  busy: false,
+  lastRefresh: '',
+  adminKey: '',
+  noticeTimer: null,
+};
+export { ui };
