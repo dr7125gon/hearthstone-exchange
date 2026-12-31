@@ -65,7 +65,7 @@ test('legacy ledger migrates atomically; cold restart and old readers decode ide
  const restarted=new Exchange(ctx,{});
  assert.deepEqual(restarted.read(x=>x),{...state,paused:true});
  const before=stats.write;
- restarted.transact(x=>{x.paused=false});assert.equal(stats.write-before,1);
+ restarted.transact(x=>{x.paused=false});assert.equal(stats.write-before,2); // one changed chunk and one replication revision row
  const cached=restarted.read(x=>x);
  assert.throws(()=>restarted.transact(x=>{x.mm=-1}),/帳本/);
  assert.deepEqual(restarted.read(x=>x),cached);
@@ -115,4 +115,22 @@ test('loan plus 100 listed stocks and 20 players: market views cost no writes or
  const projection=max*1440+maxTrade*500+288*2;
  assert.ok(projection<50000,'500 trades/day plus scheduled work exceeded half quota');
  console.log('quota fixture: 12 ticks rows written',mutations,'max per tick',max,'max per trade',maxTrade,'projected daily writes',projection);
+});
+
+test('standby primary refuses all public mutations and private export requires replication key',async()=>{
+ const env={REPLICATION_ROLE:'standby',REPLICATION_KEY:'shared',EXCHANGE:{idFromName:()=>0,get:()=>({fetch:async()=>Response.json({role:'standby'})})}};
+ assert.equal((await worker.fetch(new Request('https://test.invalid/api/order',{method:'POST',body:'{}'}),env)).status,503);
+ assert.equal((await worker.fetch(new Request('https://test.invalid/api/replication/export'),env)).status,403);
+ const status=await worker.fetch(new Request('https://test.invalid/api/replication/status'),env);assert.equal((await status.json()).role,'standby');
+ const dbDown={...env,EXCHANGE:{idFromName:()=>0,get:()=>({fetch:async()=>{throw Error('quota')}})}};
+ assert.equal((await (await worker.fetch(new Request('https://test.invalid/api/replication/status'),dbDown)).json()).role,'standby');
+});
+test('replication import is atomic; active upstream must be frozen before primary reactivation',async()=>{
+ const {ex,db}=sqliteFixture(),t=Date.now(),s=fresh(t);E.addAccount(s,'mirror','hash',t);
+ ex.transact(root=>{for(const k of Object.keys(root))delete root[k];Object.assign(root,s)},{revision:10,exportedAt:t,active:true});
+ assert.equal(ex.meta('replicaReady'),0);assert.equal(ex.meta('replicaSourceRevision'),10);
+ ex.env={REPLICATION_ROLE:'active',REPLICATION_KEY:'shared'};
+ let res=await ex.fetch(new Request('https://test.invalid/api/register',{method:'POST',body:JSON.stringify({name:'blocked'})}));assert.equal(res.status,409);
+ ex.transact(root=>{}, {revision:11,exportedAt:t,active:false});assert.equal(ex.meta('replicaReady'),1);
+ assertState(JSON.parse(db.prepare('SELECT body FROM state_chunks ORDER BY n').all().map(r=>r.body).join('')));
 });
