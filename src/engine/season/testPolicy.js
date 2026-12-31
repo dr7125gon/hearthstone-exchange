@@ -19,12 +19,14 @@ export function isolateTestRecords(s,t){
  s.achievementVersion=0;s.achievementCursor=0;s.achievementNames=[];s.testIsolationVersion=1;
  restoreAchievements(s);syncAchievements(s,t);
 }
-export function purgeTestRecords(s,t){
- if(s.staggered||t<TEST_PURGE_AT||s.month===TEST_MONTH||s.testPurged)return;
+export function purgeTestRecords(s,t,exchange=false){
+ // Never purge a previous ledger that still awaits settlement.
+ if(s.staggered&&!exchange||s.trailing?.[TEST_MONTH]||s.month===TEST_MONTH||s.testPurged)return;
+ if(t<(exchange?s.testPurgeAt||TEST_PURGE_AT:TEST_PURGE_AT))return;
  s.history=s.history.filter(h=>h.month!==TEST_MONTH);
  s.audit=s.audit.filter(e=>e.t>=cutoff(TEST_MONTH)&&e.details?.month!==TEST_MONTH);
  s.testPurged=true;
- audit(s,'測試賽季紀錄清除',{month:TEST_MONTH},t);
+ if(!exchange)audit(s,'測試賽季紀錄清除',{month:TEST_MONTH},t);
 }
 // One-off test-only launch: never bypass IPO rules in an official season.
 export function listTestRegionalTop100(s,t){

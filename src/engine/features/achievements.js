@@ -1,4 +1,4 @@
-import {TEST_MONTH} from "../core/constants.js";
+import {isTestMonth} from "../core/policy.js";
 import {values,fail} from "../core/util.js";
 import {assets} from "../market/valuation.js";
 
@@ -24,7 +24,7 @@ export function restoreAchievements(s){
  if(s.achievementVersion!==1){
   s.achievementVersion=1;s.achievementNames=[];s.achievementCursor=0;
   for(let h of s.history){
-   if(s.month!==TEST_MONTH&&h.month===TEST_MONTH)continue;
+   if(!isTestMonth(s.month)&&isTestMonth(h.month))continue;
    for(let k of Object.keys(h.rates||{}))rememberAchievementName(s,h.stockNames?.[k]);
    for(let v of h.tradeLog||[])achievementTrade(s,v,h.stockNames||{},h.month);
    for(let r of h.results||[]){if(s.accounts[r.u]){let a=achievementBook(s.accounts[r.u]);a.peak=Math.max(a.peak,r.score??r.cash??0);}}

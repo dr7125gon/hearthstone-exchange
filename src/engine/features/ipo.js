@@ -3,7 +3,8 @@ import {p,get} from "../state/ledger.js";
 import {regionCode,fail,values,stockRegion,rawStockName,id,displayStockName,int,sum} from "../core/util.js";
 import {marketOpen,marketCutoff} from "../core/time.js";
 import {marketState,regionFresh} from "../state/regions.js";
-import {TEST_MONTH,HOUR,IPO_PRICING,IPO_SHARES} from "../core/constants.js";
+import {ipoDuration,ipoVotes} from "../core/policy.js";
+import {HOUR,IPO_PRICING,IPO_SHARES} from "../core/constants.js";
 import {ipoFloor,ref} from "../market/pricing.js";
 import {available} from "../state/orderbook.js";
 import {execute} from "../market/matching.js";
@@ -14,12 +15,12 @@ export function propose(s,u,name,t,region='AP'){
  let previous=values(s.stocks).filter(x=>stockRegion(x)===region&&rawStockName(x)===name);
  fail(!previous.some(x=>x.status==='live'||x.status==='ipo'),'已有上市股票');
  fail(c.rank<=(previous.length?500:200),'不符上市資格');
- fail(t+(s.month===TEST_MONTH?30:120)*60000<=marketCutoff(s,region)-HOUR,'停止申請 IPO');
+ fail(t+ipoDuration(s.month)<=marketCutoff(s,region)-HOUR,'停止申請 IPO');
  let a=s.ipos.find(i=>stockRegion(i)===region&&rawStockName(i)===name&&i.status==='pending');
  if(!a){a={id:id(s),name:displayStockName(name,region),rawName:name,region,status:'pending',votes:[],bids:[]};s.ipos.push(a);}
  if(!a.votes.includes(u))a.votes.push(u);
- if(a.votes.length>=(s.month===TEST_MONTH?1:2)){
-  a.status='open';a.end=t+(s.month===TEST_MONTH?30:120)*60000;a.rank=c.rank;a.floor=ipoFloor(c.rank);a.pricing=IPO_PRICING;a.k=id(s);
+ if(a.votes.length>=ipoVotes(s.month)){
+  a.status='open';a.end=t+ipoDuration(s.month);a.rank=c.rank;a.floor=ipoFloor(c.rank);a.pricing=IPO_PRICING;a.k=id(s);
   s.stocks[a.k]={id:a.k,name:displayStockName(name,region),rawName:name,region,rank:c.rank,status:'ipo',inventory:10000,supply:10000,loaned:0,initialInventory:10000,anchor:1,last:null,volume:0};
  }
  return a;

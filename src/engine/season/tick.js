@@ -5,8 +5,8 @@ import {cancel} from "../state/orderbook.js";
 import {marketOpen,seasonEnd,month} from "../core/time.js";
 import {stockRegion} from "../core/util.js";
 import {closeSeason} from "./lifecycle.js";
-import {TEST_MONTH,TEST_PURGE_AT} from "../core/constants.js";
-import {newSeason} from "./rollover.js";
+import {canAbandonSeason} from "../core/policy.js";
+import {rollover} from "./rollover.js";
 import {recordDaily} from "../features/daily.js";
 import {regionFresh} from "../state/regions.js";
 import {ipoClose} from "../features/ipo.js";
@@ -24,10 +24,10 @@ export function tick(s,t,{force=false}={}){
  if(t>=seasonEnd(s)){
   if(!s.settled){try{let closing=structuredClone(s);closeSeason(closing,t,force);Object.assign(s,closing)}catch(e){
    // Only the disposable test season may be abandoned after the 30-minute deadline.
-   if(!s.staggered&&s.month===TEST_MONTH&&t>=TEST_PURGE_AT){newSeason(s,t);return;}
+   if(canAbandonSeason(s,t)){rollover(s,t);return;}
    s.sourceError=e.message;return;
   }}
-  if(!s.staggered&&month(t)!==s.month)newSeason(s,t);
+  if(!s.staggered&&month(t)!==s.month)rollover(s,t);
   return;
  }
  recordDaily(s,t);

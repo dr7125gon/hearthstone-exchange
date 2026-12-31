@@ -1,8 +1,9 @@
 import {achievementBook} from "../features/achievements.js";
 import {prepareExchange} from "./rollover.js";
-import {TEST_MONTH,TEST_PURGE_AT,HOUR} from "../core/constants.js";
+import {isTestMonth} from "../core/policy.js";
 import {tick} from "./tick.js";
-import {cutoff} from "../core/time.js";
+import {TEST_PURGE_AT,HOUR} from "../core/constants.js";
+import {purgeTestRecords} from "./testPolicy.js";
 
 export function mergePreviousAchievements(root,old){
  for(let [u,a] of Object.entries(old.accounts)){
@@ -21,20 +22,17 @@ export function mergePreviousAchievements(root,old){
 export function advanceExchange(root,t,{forceMonth=null,skipCurrent=false}={}){
  prepareExchange(root,t);
  for(let [m,old] of Object.entries(root.trailing)){
-  if(m===TEST_MONTH)old.testTop100Enabled=true;
+  if(isTestMonth(m))old.testTop100Enabled=true;
   tick(old,t,{force:forceMonth===m});
   if(old.settled){
    let result=old.history.find(h=>h.month===m);
    if(result&&!root.history.some(h=>h.month===m))root.history.push(result);
-   if(m===TEST_MONTH){root.testPurgeAt=Math.max(TEST_PURGE_AT,t+HOUR);}
+   if(isTestMonth(m)){root.testPurgeAt=Math.max(TEST_PURGE_AT,t+HOUR);}
    else{mergePreviousAchievements(root,old);root.audit.push(...old.audit.slice(old.rolloverAuditLength||0));}
    delete root.trailing[m];
   }
  }
- if(root.month===TEST_MONTH)root.testTop100Enabled=true;
+ if(isTestMonth(root.month))root.testTop100Enabled=true;
  if(!skipCurrent)tick(root,t,{force:forceMonth===root.month});
- // Only purge a completed test season, never a pending settlement.
- if(!root.trailing[TEST_MONTH]&&t>=(root.testPurgeAt||TEST_PURGE_AT)&&root.month!==TEST_MONTH&&!root.testPurged){
-  root.history=root.history.filter(h=>h.month!==TEST_MONTH);root.audit=root.audit.filter(e=>e.t>=cutoff(TEST_MONTH)&&e.details?.month!==TEST_MONTH);root.testPurged=true;
- }
+ purgeTestRecords(root,t,true);
 }

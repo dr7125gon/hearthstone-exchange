@@ -1,35 +1,38 @@
 import {fresh,credit,audit} from "../state/fresh.js";
-import {TEST_MONTH,REGIONS,TEST_PURGE_AT} from "../core/constants.js";
+import {isTestMonth} from "../core/policy.js";
 import {isolateTestRecords,purgeTestRecords} from "./testPolicy.js";
 import {month,seasonEnd,marketOpen,marketCutoff,regionMonth} from "../core/time.js";
 import {values} from "../core/util.js";
+import {REGIONS,TEST_PURGE_AT} from "../core/constants.js";
 
-export function newSeason(s,t){
- let old=s.month,next=fresh(t);
- Object.assign(next,{accounts:s.accounts,history:s.history,audit:s.audit,seq:s.seq,pnlVersion:1,achievementVersion:1,achievementCursor:0,achievementNames:s.achievementNames,testIsolationVersion:s.testIsolationVersion,testPurged:s.testPurged});
- for(let u of Object.keys(next.accounts))credit(next,u);
- if(old===TEST_MONTH){next.testIsolationVersion=0;isolateTestRecords(next,t);}
- audit(next,'新賽季',{from:old,month:next.month},t);
- purgeTestRecords(next,t);Object.assign(s,next);
+// Both modes issue one opening balance per account. Staggered markets keep
+// independent account snapshots until the preceding region closes.
+export function rollover(root,t){
+ const oldMonth=root.month, next=fresh(t);
+ Object.assign(next,{accounts:root.accounts,history:root.history,audit:root.audit,seq:root.seq,achievementNames:root.achievementNames,testPurged:root.testPurged});
+ if(root.staggered){
+  const trailing=root.trailing;
+  if(!root.settled){
+   const old={...root};delete old.trailing;
+   old.accounts=structuredClone(root.accounts);
+   old.history=[];
+   old.audit=root.audit.filter(e=>e.t>=Date.parse(oldMonth+'-01T00:00:00+08:00'));
+   old.rolloverAuditLength=old.audit.length;
+   old.rolloverBankruptcies=Object.fromEntries(Object.entries(old.accounts).map(([u,a])=>[u,a.bankruptcies||0]));
+   trailing[oldMonth]=old;
+  }
+  Object.assign(next,{staggered:true,trailing,accounts:structuredClone(root.accounts),audit:[...root.audit],settings:{...root.settings},achievementNames:[...root.achievementNames],testPurgeAt:root.testPurgeAt});
+ }
+ for(const u of Object.keys(next.accounts))credit(next,u);
+ if(isTestMonth(oldMonth)){next.testIsolationVersion=0;isolateTestRecords(next,t);}
+ audit(next,'新賽季',{from:oldMonth,month:next.month},t);
+ if(root.staggered){for(const k of Object.keys(root))delete root[k];}
+ else purgeTestRecords(next,t);
+ Object.assign(root,next);
 }
-// Production: each month has a distinct cash/share/bank ledger. The calendar
-// month opens for AP while the preceding ledger remains alive for EU and NA.
 export function prepareExchange(root,t){
  root.staggered=true;root.trailing??={};
- if(month(t)>root.month){
-  const oldMonth=root.month,old={...root};delete old.trailing;
-  old.accounts=structuredClone(root.accounts);
-  old.history=[];old.audit=root.audit.filter(e=>e.t>=Date.parse(oldMonth+'-01T00:00:00+08:00'));old.rolloverAuditLength=old.audit.length;
-  old.rolloverBankruptcies=Object.fromEntries(Object.entries(old.accounts).map(([u,a])=>[u,a.bankruptcies||0]));
-  const next=fresh(t),accounts=structuredClone(root.accounts),history=root.history,trail=root.trailing;
-  if(!root.settled)trail[oldMonth]=old;
-  Object.assign(next,{staggered:true,trailing:trail,accounts,history,audit:[...root.audit],seq:root.seq,settings:{...root.settings},pnlVersion:1,achievementVersion:1,achievementCursor:0,achievementNames:[...(root.achievementNames||[])],testIsolationVersion:root.testIsolationVersion,testPurged:root.testPurged,testPurgeAt:root.testPurgeAt});
-  for(let u of Object.keys(accounts))credit(next,u);
-  if(oldMonth===TEST_MONTH){next.testIsolationVersion=0;isolateTestRecords(next,t);}
-  for(let k of Object.keys(root))delete root[k];
-  Object.assign(root,next);
-  audit(root,'新賽季',{from:oldMonth,month:root.month},t);
- }
+ if(month(t)>root.month)rollover(root,t);
  return root;
 }
 export const ledgerFor=(root,m)=>!m||m===root.month?root:root.trailing?.[m];
