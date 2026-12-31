@@ -662,6 +662,34 @@ function newSeason(s,t){
  audit(next,'新賽季',{from:old,month:next.month},t);
  purgeTestRecords(next,t);Object.assign(s,next);
 }
+// One-off test-only launch: never bypass IPO rules in an official season.
+export function listTestRegionalTop100(s,t){
+ if(!s.testTop100Enabled||s.month!==TEST_MONTH||s.settled||s.paused||t>=cutoff(s.month))return 0;
+ s.testTop100Done??={};let total=0;
+ for(let region of ['NA','EU']){
+  if(s.testTop100Done[region]||!regionFresh(s,region,t))continue;
+  let candidates=marketState(s,region).candidates.filter(c=>c.rank<=100&&!c.ambiguous&&c.name);
+  if(!candidates.length)continue;
+  let listed=0;
+  for(let c of candidates){
+   let previous=values(s.stocks).find(x=>stockRegion(x)===region&&rawStockName(x)===c.name&&['live','ipo'].includes(x.status));
+   if(previous?.status==='live')continue;
+   let a=s.ipos.find(i=>stockRegion(i)===region&&rawStockName(i)===c.name&&['pending','open'].includes(i.status));
+   if(previous&&(!a||a.k!==previous.id))continue;
+   if(!a){a={id:id(s),name:displayStockName(c.name,region),rawName:c.name,region,status:'pending',votes:[],bids:[]};s.ipos.push(a);}
+   if(!previous){
+    a.k=id(s);a.rank=c.rank;a.floor=ref(c.rank);
+    s.stocks[a.k]={id:a.k,name:displayStockName(c.name,region),rawName:c.name,region,rank:c.rank,status:'ipo',inventory:10000,supply:10000,loaned:0,initialInventory:10000,anchor:1,last:null,volume:0};
+   }
+   a.status='open';a.end=t;ipoClose(s,a,t);
+   if(s.stocks[a.k].status==='live')listed++;
+  }
+  s.testTop100Done[region]=true;total+=listed;
+  audit(s,'測試區域前百直接上市',{region,listed,eligible:candidates.length},t);
+ }
+ if(total)s.lastQuote=0;
+ return total;
+}
 export function tick(s,t,{force=false}={}){
  upgradeQuoteSettings(s);migrateTradePnl(s);migrateBank(s,t);accrueBank(s,t);isolateTestRecords(s,t);purgeTestRecords(s,t);syncAchievements(s,t);
  if(t>=cutoff(s.month)){
@@ -674,6 +702,7 @@ export function tick(s,t,{force=false}={}){
   return;
  }
  recordDaily(s,t);
+ listTestRegionalTop100(s,t);
  for(let a of s.ipos.filter(a=>a.status==='open'&&t>=a.end&&regionFresh(s,stockRegion(a),t)))ipoClose(s,a,t);
  if(!s.paused){cancel(s,o=>o.u==='mm'&&!regionFresh(s,stockRegion(s.stocks[o.k]),t));if(t-s.lastQuote>=QUOTE_STEP)quote(s,t);runConditions(s,t);risk(s,t);bankRisk(s,t);ensureBackstop(s,t);}
  recordDaily(s,t);syncAchievements(s,t);
