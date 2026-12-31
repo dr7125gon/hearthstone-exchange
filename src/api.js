@@ -36,7 +36,7 @@ export async function handle(req,env,store,{internal=false,now=Date.now()}={}){
     if(path==='/api/logout'){if(u)s.accounts[u].sessions=s.accounts[u].sessions.filter(a=>a.hash!==session);return {ok:true};}
     if(path.startsWith('/api/admin/')){E.fail(isAdmin,'需要管理員授權');if(path==='/api/admin/reset'){E.fail(Object.hasOwn(s.accounts,d.u),'無此帳戶');s.accounts[d.u].hash=codeHash;s.accounts[d.u].sessions=[];E.audit(s,'管理員:重設登入碼',{u:d.u},now);return {code};}E.admin(s,d,now);return {ok:true};}
     E.fail(u,'請先登入');
-    let filled,amended;let isTrade=['/api/order','/api/short','/api/cover','/api/amend'].includes(path),orderId=isTrade?String(s.seq+1):null,tradeStart=s.trades.length;
+    let filled,amended;let isTrade=['/api/order','/api/short','/api/cover','/api/amend','/api/finance-buy'].includes(path),orderId=isTrade?String(s.seq+1):null,tradeStart=s.trades.length;
     switch(path){
       case'/api/propose':E.propose(s,u,String(d.name),now);break;
       case'/api/bid':E.bid(s,u,d,now);break;
@@ -49,6 +49,11 @@ export async function handle(req,env,store,{internal=false,now=Date.now()}={}){
       case'/api/short':filled=E.short(s,u,d,now);break;
       case'/api/cover':filled=E.cover(s,u,d.k,d.q,now,false,d);break;
       case'/api/margin':E.margin(s,u,d.k,d.amount);break;
+      case'/api/credit-borrow':E.borrowCredit(s,u,d.amount,now);break;
+      case'/api/bank-repay':E.repayBank(s,u,d,now);break;
+      case'/api/finance-buy':filled=E.financeBuy(s,u,d,now);break;
+      case'/api/declare-bankruptcy':E.declareBankruptcy(s,u,now);break;
+      case'/api/revive':E.revive(s,u,now);break;
       default:throw Error('找不到功能');
     }
     E.tick(s,now);
@@ -61,6 +66,7 @@ export async function handle(req,env,store,{internal=false,now=Date.now()}={}){
  }catch(e){return json({error:e.message||'操作失敗'},400);}
 }
 export async function getSnapshot(url){let r=await fetch(url+'?stock='+Date.now(),{headers:{'cache-control':'no-cache'},signal:AbortSignal.timeout(20000)});if(!r.ok)throw Error('快照 HTTP '+r.status);return await r.json();}
+
 
 
 
