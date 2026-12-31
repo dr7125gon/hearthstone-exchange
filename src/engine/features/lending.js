@@ -1,3 +1,4 @@
+import {tradeDraft,commitTrade} from '../state/transaction.js';
 import { safeEquity } from '../market/valuation.js';
 import { due, accrueBank, newLoan, payLoan, trimLoans } from '../state/loans.js';
 import { eligible, tradable } from '../market/access.js';
@@ -75,15 +76,15 @@ export function financeBuyResult(s, u, d, t) {
   if (!q) {
     return { orderId: id(s), filled: 0 };
   }
-  let next = structuredClone(s),
+  let next = tradeDraft(s,u,d.k),
     na = next.users[u],
-    idx = next.trades.length,
+
     oid = id(next);
   transfer(next, 'bank', u, maxBorrow);
   let filled = route(next, { id: oid, u, k: d.k, side: 'buy', q, price, t }, t, market, true);
   let cost = sum(
       next.trades
-        .slice(idx)
+
         .filter((v) => v.buyOrder === oid)
         .map((v) => v.q * v.price),
     ),
@@ -98,6 +99,6 @@ export function financeBuyResult(s, u, d, t) {
   }
   audit(next, '融資買入', { u, k: d.k, filled, loan }, t);
   assertState(next);
-  Object.assign(s, next);
+  commitTrade(s,next);
   return { orderId: oid, filled };
 }

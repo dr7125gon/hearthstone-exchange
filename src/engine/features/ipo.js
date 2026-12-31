@@ -80,11 +80,12 @@ export function bid(s, u, d, t) {
   if (Number(d.q) !== 0) openingAllowed(s, u, t);
   let a = s.ipos.find((i) => i.id === d.id && i.status === 'open');
   fail(a && t < a.end && marketOpen(s, stockRegion(a), t), '認購已結束');
-  a.bids = a.bids.filter((b) => b.u !== u);
-  if (Number(d.q) === 0) return;
+  const previous=a.bids.find(b=>b.u===u);
+  if (Number(d.q) === 0) {a.bids=a.bids.filter(b=>b.u!==u);return;}
   let q = int(d.q, 1, 5000),
     price = int(d.price, a.floor, 1e8);
-  fail(available(s, u) >= q * price, '可用資金不足');
+  fail(available(s,u)+(previous?previous.q*previous.price:0)>=q*price,'可用資金不足');
+  if(previous)a.bids=a.bids.filter(b=>b.u!==u);
   a.bids.push({ u, q, price, t });
 }
 // Use the exact same calculation for the publicly visible indicative price and final auction.

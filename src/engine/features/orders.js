@@ -1,7 +1,8 @@
+import {tradeDraft,commitTrade} from '../state/transaction.js';
 import { tradable, openingAllowed } from '../market/access.js';
 import { p, hold } from '../state/ledger.js';
 import { fail, int, id } from '../core/util.js';
-import { available, lockedShares, active, cancel } from '../state/orderbook.js';
+import { available, lockedShares, cancel } from '../state/orderbook.js';
 import { route, sliced } from '../market/matching.js';
 import { shortResult, coverResult } from './short.js';
 import { assertState } from '../state/invariants.js';
@@ -26,7 +27,7 @@ export function orderResult(s, u, d, t) {
 // Reduce-only modifications retain time priority. Any price change or quantity increase
 // is a new order, atomically replacing the previous one only if validation succeeds.
 export function amendOrder(s, u, d, t) {
-  let o = active(s).find((o) => o.u === u && o.id === String(d.id));
+  let o = s.orders.find((o) => o.q>0 && o.u === u && o.id === String(d.id));
   fail(o, '委託已成交或撤銷，請重新整理');
   fail(
     o.q === Number(d.oldQ) && o.price === Number(d.oldPrice),
@@ -43,7 +44,7 @@ export function amendOrder(s, u, d, t) {
     }
     return { orderId: o.id, filled: 0, retainedPriority: true };
   }
-  const next = structuredClone(s);
+  const next = tradeDraft(s,u,o.k);
   revoke(next, u, o.id);
   const data = { k: o.k, side: o.side, type: 'limit', q, price };
   const { orderId, filled } =
@@ -53,7 +54,7 @@ export function amendOrder(s, u, d, t) {
         ? coverResult(next, u, o.k, q, t, false, data)
         : orderResult(next, u, data, t);
   assertState(next);
-  Object.assign(s, next);
+  commitTrade(s,next);
   return { orderId, filled, retainedPriority: false };
 }
 export function revoke(s, u, oid) {
