@@ -1,25 +1,25 @@
 import {fail,values,stockRegion,sum} from "../core/util.js";
 import {seasonEnd,marketCutoff} from "../core/time.js";
 import {marketState} from "../state/regions.js";
-import {migrateBank,migrateTradePnl} from "./legacy.js";
-import {accrueBank,bankDebt,payAll} from "../state/loans.js";
-import {syncAchievements,stockAchievementResult,achievementBook} from "../features/achievements.js";
 import {cancel} from "../state/orderbook.js";
 import {held,weight,settlementRate} from "../market/pricing.js";
 import {transfer,get,releaseShort} from "../state/ledger.js";
 import {logBankruptcy,writeOff} from "../features/risk.js";
+import {bankDebt,payAll} from "../state/loans.js";
 import {REGIONS} from "../core/constants.js";
 import {audit} from "../state/fresh.js";
 import {assertState} from "../state/invariants.js";
 
 // Settle against a single frozen set of prices, never the last traded price.
-export function settle(s,t,force=false){
- if(s.settled)return;
+export function validateSettlement(s,t,force){
  fail(t>=seasonEnd(s),'尚非月底');
  let requiredRegions=[...new Set(['AP',...values(s.stocks).filter(x=>x.status==='live').map(stockRegion)])];
  let missing=requiredRegions.filter(r=>{let source=marketState(s,r).source;return !source||source.end<marketCutoff(s,r)-10*60000||source.end>=marketCutoff(s,r)||values(s.stocks).some(x=>stockRegion(x)===r&&x.status==='live'&&x.ambiguous);});
  fail(force||!missing.length,'缺最終快照（'+missing.join('、')+'），等待管理員確認');
- migrateBank(s,t);accrueBank(s,t);migrateTradePnl(s);syncAchievements(s,t);
+}
+// The season coordinator validates the closing snapshot and accrues interest first.
+export function settle(s,t,force){
+ const earnings=[];
  cancel(s,()=>true);
  for(let i of s.ipos.filter(i=>i.status==='open'||i.status==='pending')){i.status='cancelled';i.bids=[];}
  for(let c of s.conditions.filter(c=>c.status==='waiting'))c.status='cancelled';
@@ -46,7 +46,7 @@ export function settle(s,t,force=false){
    let n=Math.floor(part.exact)+(extra>0&&part.exact%1>0?1:0);extra-=n-Math.floor(part.exact);
    let basis=a.basis?.[part.k],pnl=Number.isFinite(basis)?n-basis*part.q:null;
    positions.push({k:part.k,side:'long',q:part.q,price:rates[part.k]||0,amount:n,pnl});
-   if(pnl!==null)stockAchievementResult(s,u,get(s,part.k).name,'fan',pnl,s.month,t);
+   if(pnl!==null)earnings.push({u,name:get(s,part.k).name,kind:'fan',amount:pnl});
   }
   // All collateral and all short claims are netted together; order of stocks cannot cause default.
   for(let [k,z] of Object.entries(a.short)){
@@ -54,7 +54,7 @@ export function settle(s,t,force=false){
    // Preserve references to the pre-settlement position.
    a.short[k]={...z};releaseShort(s,a.short[k],u);shortReleased+=release;shortDue+=due;
    positions.push({k,side:'short',q:z.q,price:rates[k]||0,amount:-due,released:release,pnl});
-   stockAchievementResult(s,u,get(s,k).name,'anti',pnl,s.month,t);
+   earnings.push({u,name:get(s,k).name,kind:'anti',amount:pnl});
   }
   let shortPaid=Math.min(a.cash,shortDue);transfer(s,u,'mm',shortPaid);
   if(shortPaid<shortDue)logBankruptcy(s,u,t);
@@ -66,11 +66,11 @@ export function settle(s,t,force=false){
   results.push({u,cash:a.cash,score,bankrupt:a.bankrupt,bankruptcies:a.bankruptcies||0,rescueFunding:a.rescueFunding||0,
    settlement:{initialCash,longPaid,shortReleased,shortDue,shortPaid,bankDue,bankPaid,bankUnpaid,forfeited,positions}});
   a.hold={};a.basis={};a.short={};a.marginCall=null;
-  let b=achievementBook(s.accounts[u]);b.peak=Math.max(b.peak,score);
+  
  }
  if(s.pool){transfer(s,'pool','mm',s.pool);}
  results.sort((a,b)=>b.score-a.score||b.cash-a.cash);
  s.history.push({month:s.month,t,source:s.source,sources:Object.fromEntries(REGIONS.map(r=>[r,marketState(s,r).source])),forced:!!force,rates,settlementStocks,results,finalMM:s.mm,finalBank:s.bank,bankLoss:s.bankLoss,issued:s.issued,tradeLog:s.trades,stockNames:Object.fromEntries(values(s.stocks).map(x=>[x.id,x.name]))});
  for(let x of values(s.stocks)){x.status=x.status==='delisted'?'delisted':'settled';x.inventory=0;x.loaned=0;}
- s.settled=true;audit(s,'月底結算',{month:s.month},t);assertState(s);
+ s.settled=true;audit(s,'月底結算',{month:s.month},t);assertState(s);return earnings;
 }

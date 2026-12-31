@@ -1,7 +1,8 @@
 import {regionCode,fail,stockRegion,rawStockName,owns,values} from "../core/util.js";
-import {regionMonth,dayStart,month,taipeiDay,snapshotMonth} from "../core/time.js";
+import {regionMonth,dayStart,month,taipeiDay,snapshotMonth,marketCutoff} from "../core/time.js";
 import {HOUR} from "../core/constants.js";
 import {marketState} from "../state/regions.js";
+import {cancel} from "../state/orderbook.js";
 
 export function decodeSnapshot(d,region='AP',targetMonth=null){
  region=regionCode(region);let sourceRegion=region==='NA'?'US':region;
@@ -55,4 +56,25 @@ export function sameNameCandidates(s,names){
  }
  // Tracks survive out-of-board periods for the entire season.
  s.sameNameTracks=[...tracks.values()];return {list:list.sort((a,b)=>a.rank-b.rank),blocked,tracks};
+}
+
+export function applySnapshot(s,v,t){
+ const pending=[];let region=regionCode(v.region||'AP'),m=marketState(s,region,true);
+ fail(v.end<=t+60000&&(t-v.end<=30*60000||s.staggered&&t>=marketCutoff(s,region)&&v.end>=marketCutoff(s,region)-10*60000&&v.end<marketCutoff(s,region)),'快照時間異常或過舊');
+ if(snapshotMonth(s,v.end,region)!==s.month||m.source&&v.end<m.source.end)return false;
+ let actual=values(s.stocks).filter(x=>stockRegion(x)===region);
+ // Local name tracking never sees a listing or a candidate from another region.
+ let ctx={...m,month:s.month,staggered:s.staggered,stocks:Object.fromEntries(actual.map(x=>[x.id,{...x,name:rawStockName(x)}]))};
+ rememberRankClose(ctx,v);m.rankBaseline=ctx.rankBaseline;
+ if(m.source&&v.end===m.source.end&&m.sameNameTracks){m.sourceError='';return false;}
+ let {list,blocked,tracks}=sameNameCandidates(ctx,v.names);m.candidates=list;m.sameNameTracks=ctx.sameNameTracks;
+ let ranks=new Map(list.filter(c=>!c.ambiguous).map(c=>[c.name,c.rank]));
+ for(let x of actual.filter(x=>['live','ipo'].includes(x.status))){
+  let name=rawStockName(x);
+  if(blocked.has(name)){x.ambiguous=true;x.missing=0;cancel(s,o=>o.k===x.id);continue;}
+  if(x.ambiguous&&!tracks.has(name))continue;
+  if(ranks.has(name)){x.ambiguous=false;x.rank=ranks.get(name);x.missing=0;x.absent=false;}
+  else{if(x.ambiguous)continue;x.absent=true;if(m.source&&v.end-m.source.end<=10*60000)x.missing=(x.missing||0)+(v.end-m.source.end);else x.missing=0;if(x.missing>=HOUR)pending.push(x.id);}
+ }
+ m.source={end:v.end,season:v.season};m.sourceError='';return pending;
 }

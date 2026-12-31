@@ -1,4 +1,4 @@
-import * as E from './engine.js';
+import * as E from './engine/index.js';
 const hex=b=>Array.from(new Uint8Array(b),x=>x.toString(16).padStart(2,'0')).join('');
 const random=(n=24)=>hex(crypto.getRandomValues(new Uint8Array(n)));
 const hash=async s=>hex(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s)));
@@ -50,7 +50,7 @@ export async function handle(req,env,store,{internal=false,now=Date.now()}={}){
             let previous=root.trailing[previousMonth],prevSource=previous?E.regionSource(previous,region):root.history.find(h=>h.month===previousMonth)?.sources?.[region];
             // Reject publisher lag across a rollover if the source still identifies the old official season.
             if(prevSource?.season!=null&&v.season!=null&&v.season===prevSource.season)throw Error('等待官方新賽季快照');
-            E.applySnapshot(ledger,v,now);
+            E.importSnapshot(ledger,v,now);
           }
           catch(e){if(E.marketOpen(ledger,region,now))E.setRegionError(ledger,region,e.message);}
         }

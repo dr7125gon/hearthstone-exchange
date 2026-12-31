@@ -62,3 +62,10 @@ export function selectTitle(s,u,title,t){
  fail(!title||achievementRows(s,u).some(r=>r.id===title&&r.unlocked),'尚未解鎖該稱號');
  s.accounts[u].activeTitle=title||null;
 }
+
+export function recordEarnings(s,earnings,t,results=[]){
+ for(const {u,name,kind,amount} of earnings)stockAchievementResult(s,u,name,kind,amount,s.month,t);
+ for(const {u,score} of results){
+ const book=achievementBook(s.accounts[u]);book.peak=Math.max(book.peak,score);
+ }
+}

@@ -5,7 +5,7 @@ import {syncAchievements} from "../features/achievements.js";
 import {cancel} from "../state/orderbook.js";
 import {marketOpen,seasonEnd,month} from "../core/time.js";
 import {stockRegion} from "../core/util.js";
-import {settle} from "./settle.js";
+import {closeSeason} from "./lifecycle.js";
 import {TEST_MONTH,TEST_PURGE_AT} from "../core/constants.js";
 import {newSeason} from "./rollover.js";
 import {recordDaily} from "../features/daily.js";
@@ -22,7 +22,7 @@ export function tick(s,t,{force=false}={}){
   for(let c of s.conditions.filter(c=>c.status==='waiting'&&!marketOpen(s,stockRegion(s.stocks[c.k]),t)))c.status='cancelled';
  }
  if(t>=seasonEnd(s)){
-  if(!s.settled){try{let closing=structuredClone(s);settle(closing,t,force);Object.assign(s,closing)}catch(e){
+  if(!s.settled){try{let closing=structuredClone(s);closeSeason(closing,t,force);Object.assign(s,closing)}catch(e){
    // Only the disposable test season may be abandoned after the 30-minute deadline.
    if(!s.staggered&&s.month===TEST_MONTH&&t>=TEST_PURGE_AT){newSeason(s,t);return;}
    s.sourceError=e.message;return;
