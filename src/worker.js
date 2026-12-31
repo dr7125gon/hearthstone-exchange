@@ -1,5 +1,6 @@
 import {fresh,assertState} from './engine.js';
 import {handle,getRegionalSnapshots} from './api.js';
+import {sameSecret,primaryRole,pullReplica} from './replication.js';
 const json=(data,status=200)=>Response.json(data,{status,headers:{'cache-control':'no-store'}});
 const message=e=>e instanceof Error?e.message:String(e);
 const SECTION_KEYS=['accounts','users','stocks','orders','ipos','conditions','candidates','regional','trades','audit','history','trailing'];
@@ -37,7 +38,9 @@ export class Exchange {
   return this.ledger;
  }
  read(fn){return fn(structuredClone(this.load().state));}
- transact(fn){
+ meta(name){return this.sql.exec('SELECT value FROM exchange_meta WHERE name=?',name).toArray()[0]?.value??null;}
+ setMeta(name,value){this.sql.exec('INSERT INTO exchange_meta (name,value) VALUES (?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value',name,value);}
+ transact(fn,replica=null){
   // Only publish the new in-memory state after the SQLite transaction commits.
   const current=this.load();
   let next;
@@ -45,13 +48,29 @@ export class Exchange {
    const state=structuredClone(current.state),result=fn(state);
    assertState(state);
    const chunks=encodeChunks(state);
+   const changed=chunks.size!==current.chunks.size||[...chunks].some(([n,b])=>current.chunks.get(n)!==b);
    for(const n of current.chunks.keys())if(!chunks.has(n))this.sql.exec('DELETE FROM state_chunks WHERE n=?',n);
    for(const [n,body] of chunks)if(current.chunks.get(n)!==body)this.sql.exec('INSERT INTO state_chunks (n,body) VALUES (?,?) ON CONFLICT(n) DO UPDATE SET body=excluded.body',n,body);
+   if(changed||replica){this.setMeta('replicationRevision',(this.meta('replicationRevision')||0)+1);}
+   if(replica){this.setMeta('replicaSourceRevision',replica.revision);this.setMeta('replicaLastSync',Date.now());this.setMeta('replicaSourceAt',replica.exportedAt);this.setMeta('replicaReady',replica.active?0:1);}
    next={state,chunks};
    return result;
   });
   this.ledger=next;
   return result;
+ }
+ async pullBackup(allowFrozen=false){
+  if(primaryRole(this.env)!=='standby')throw Error('主站仍開放交易，禁止覆蓋帳本');
+  if(this.replicationRunning)return {ok:true,pending:true};
+  this.replicationRunning=true;
+  try{
+   const remote=await pullReplica(this.env.REPLICATION_PEER_URL,this.env.REPLICATION_KEY,'supabase',{allowFrozen});
+   const previous=this.meta('replicaSourceRevision')??-1;
+   if(remote.revision<previous)throw Error('拒絕舊版帳本');
+   if(remote.revision===previous){if(allowFrozen&&!remote.active)this.setMeta('replicaReady',1);return {ok:true,unchanged:true,revision:remote.revision,lastSync:this.meta('replicaLastSync')};}
+   this.transact(root=>{for(const k of Object.keys(root))delete root[k];Object.assign(root,remote.ledger);},remote);
+   return {ok:true,revision:remote.revision,lastSync:this.meta('replicaLastSync')};
+  }finally{this.replicationRunning=false;}
  }
  // Never share a Response, network request or I/O promise across DO requests.
  // GET /api/state reads the last committed ledger even when an upstream feed fails.
@@ -74,10 +93,20 @@ export class Exchange {
  async fetch(req){
   const path=new URL(req.url).pathname;
   try{
+   if(path==='/internal/replica-export'){
+    const r=this.load();if(!r.chunks.size)return json({error:'尚無帳本'},404);
+    return json({format:1,source:'cloudflare',revision:this.meta('replicationRevision')||0,active:primaryRole(this.env)==='active',exportedAt:Date.now(),ledger:r.state});
+   }
+   if(path==='/internal/replica-status')return json({role:primaryRole(this.env),lastSync:this.meta('replicaLastSync'),sourceRevision:this.meta('replicaSourceRevision'),revision:this.meta('replicationRevision')||0,handoffReady:this.meta('replicaReady')});
+   if(path==='/internal/replica-pull'){const d=await req.json();return json(await this.pullBackup(!!d.allowFrozen));}
+   if(primaryRole(this.env)==='standby'&&req.method!=='GET')return json({error:'原交易所目前待命，禁止交易或定時撮合'},503);
+   if(req.method!=='GET'&&this.env.REPLICATION_KEY&&this.meta('replicaReady')===0)return json({error:'備援站尚未交回凍結帳本，禁止開放原站'},409);
    if(path==='/internal/refresh'){
     const result=await this.refresh(true);return json(result,result.ok?200:503);
    }
-   return await handle(req,this.env,this,{internal:path==='/internal/sync'});
+   const response=await handle(req,this.env,this,{internal:path==='/internal/sync'});
+   if(primaryRole(this.env)==='standby'&&path==='/api/state'&&response.ok){const data=await response.json();return json({...data,paused:true,replicationRole:'standby',replicationLastSync:this.meta('replicaLastSync')});}
+   return response;
   }catch(e){console.error('Exchange request failed',message(e));return json({error:'交易所服務異常：'+message(e)},503);}
  }
 }
@@ -90,6 +119,22 @@ export default {
  async fetch(req,env){
   let path=new URL(req.url).pathname;
   try{
+   if(path==='/api/replication/status'&&req.method==='GET'){
+    // Role is available even when the DO quota prevents a database read.
+    const role=primaryRole(env);let state={role,configured:!!(env.REPLICATION_KEY&&env.REPLICATION_PEER_URL)};
+    try{const r=await obj(env).fetch('https://internal.invalid/internal/replica-status');if(r.ok)state={...state,...await r.json()};}catch{}
+    return json(state);
+   }
+   if(path==='/api/replication/export'&&req.method==='GET'){
+    if(!sameSecret(req.headers.get('x-replication-key'),env.REPLICATION_KEY))return json({error:'Unauthorized'},403);
+    return await obj(env).fetch('https://internal.invalid/internal/replica-export');
+   }
+   if(path==='/api/admin/replica-pull'&&req.method==='POST'){
+    if(!sameSecret(req.headers.get('x-admin-key'),env.ADMIN_KEY))return json({error:'Unauthorized'},403);
+    if(primaryRole(env)!=='standby')return json({error:'請先設定原站待命'},409);
+    const d=await req.json();return await obj(env).fetch('https://internal.invalid/internal/replica-pull',{method:'POST',body:JSON.stringify({allowFrozen:d.confirm==='來源已凍結'})});
+   }
+   if(primaryRole(env)==='standby'&&path.startsWith('/api/')&&req.method!=='GET')return json({error:'原交易所待命，禁止交易'},503);
    if(path==='/api/admin/sync'&&req.method==='POST'){
     let auth=await obj(env).fetch('https://internal.invalid/api/admin/audit',{headers:{'x-admin-key':req.headers.get('x-admin-key')||''}});if(!auth.ok)return auth;
     let res=await sync(env);if(!res.ok)return res;
@@ -103,7 +148,12 @@ export default {
   }catch(e){console.error('Worker request failed',message(e));if(path.startsWith('/api/'))return json({error:'交易所服務異常：'+message(e)},503);return new Response('交易所暫時無法連線',{status:503});}
  },
  async scheduled(event,env,ctx){
-  try{let minute=new Date(event.scheduledTime).getUTCMinutes();let res=minute%5===1?await sync(env):await obj(env).fetch('https://internal.invalid/internal/sync',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({feeds:[]})});if(!res.ok)console.error('sync/tick failed',await res.text());}
+  try{let minute=new Date(event.scheduledTime).getUTCMinutes();
+   if(primaryRole(env)==='standby'){
+    if(minute%5===2&&env.REPLICATION_PEER_URL&&env.REPLICATION_KEY){const r=await obj(env).fetch('https://internal.invalid/internal/replica-pull',{method:'POST',body:'{}'});if(!r.ok)console.error('standby sync failed',await r.text());}
+    return;
+   }
+   let res=minute%5===1?await sync(env):await obj(env).fetch('https://internal.invalid/internal/sync',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({feeds:[]})});if(!res.ok)console.error('sync/tick failed',await res.text());}
   catch(e){console.error('scheduled sync failed',message(e));}
  }
 };
