@@ -11,8 +11,11 @@ const byMonth = (root) => new Map(ledgers(root).map((s) => [s.month, s]));
 const prefixes = new WeakMap();
 export function logDraft(old, appendOnly) {
   const next = old.slice();
-  if (appendOnly) prefixes.set(next, new WeakSet([old]));
+  if (appendOnly) prefixes.set(next, { source: new WeakSet([old]), length: old.length });
   return next;
+}
+export function frozenPrefix(list) {
+  return prefixes.get(list)?.length ?? 0;
 }
 function syncLog(sql, table, month, old = [], next = []) {
   let changed = false;
@@ -20,7 +23,7 @@ function syncLog(sql, table, month, old = [], next = []) {
     sql.exec('DELETE FROM ' + table + ' WHERE month=? AND ordinal>=?', month, next.length);
     changed = true;
   }
-  const start = next === old || prefixes.get(next)?.has(old) ? old.length : 0;
+  const start = next === old || prefixes.get(next)?.source.has(old) ? old.length : 0;
   for (let i = start; i < next.length; i++) {
     const row = next[i];
     if (old[i] === row) continue;

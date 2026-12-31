@@ -1,6 +1,6 @@
 import { fresh, assertState, migrateExchange } from '../engine.js';
 import { createTables, loadRows, project, projectAccounts, writeChanges } from './rows.js';
-import { HistoryStore, logDraft } from './history.js';
+import { HistoryStore, frozenPrefix, logDraft } from './history.js';
 
 // Compare JSON semantics, including array order, without depending on object
 // key order. A failed import leaves the pre-migration chunks authoritative.
@@ -20,7 +20,10 @@ function equivalent(a, b) {
 }
 function freeze(value) {
   if (value && typeof value === 'object' && !Object.isFrozen(value)) {
-    for (const child of Object.values(value)) freeze(child);
+    if (Array.isArray(value)) {
+      // Engine log drafts share an already frozen prefix with the committed state.
+      for (let i = frozenPrefix(value); i < value.length; i++) freeze(value[i]);
+    } else for (const child of Object.values(value)) freeze(child);
     Object.freeze(value);
   }
   return value;
