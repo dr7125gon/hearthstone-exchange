@@ -218,12 +218,12 @@ test('amending an already partially filled order does not count old fills as new
 });
 
 
-test('new maker quote targets 1050 shares per side and tighter price ladder without new currency',()=>{
+test('new maker quote targets 1800 shares per side and tighter price ladder without new currency',()=>{
  let {s,k,end}=listing(),issued=s.issued;E.quote(s,end);
  let orders=s.orders.filter(o=>o.u==='mm'&&o.k===k&&!o.backstop);
- assert.equal(s.settings.lot,70);assert.equal(s.settings.spread,.018);assert.equal(s.settings.levelSpacing,.02);
- assert.equal(orders.filter(o=>o.side==='buy').reduce((n,o)=>n+o.q,0),1050);
- assert.equal(orders.filter(o=>o.side==='sell').reduce((n,o)=>n+o.q,0),1050);
+ assert.equal(s.settings.lot,120);assert.equal(s.settings.spread,.012);assert.equal(s.settings.levelSpacing,.014);
+ assert.equal(orders.filter(o=>o.side==='buy').reduce((n,o)=>n+o.q,0),1800);
+ assert.equal(orders.filter(o=>o.side==='sell').reduce((n,o)=>n+o.q,0),1800);
  assert.equal(s.issued,issued);E.assertState(s);
 });
 test('scarce maker cash is proportionally allocated across stocks instead of exhausted by top rank',()=>{
@@ -233,10 +233,10 @@ test('scarce maker cash is proportionally allocated across stocks instead of exh
  assert.ok(counts.every(n=>n>0));assert.ok(Math.abs(counts[0]-counts[1])<=1);assert.equal(s.issued,issued);E.assertState(s);
 });
 test('legacy default quote settings upgrade once without overwriting custom sensitivity or custom lot',()=>{
- let {s}=setup();delete s.quotePolicyVersion;s.settings={spread:.02,depth:5,lot:50,sensitivity:1.5};s.lastQuote=123;E.upgradeQuoteSettings(s);
- assert.deepEqual(s.settings,{spread:.018,depth:5,lot:70,sensitivity:1.5,levelSpacing:.02});assert.equal(s.lastQuote,0);
+ let {s}=setup();delete s.quotePolicyVersion;delete s.activeMakerVersion;s.settings={spread:.02,depth:5,lot:50,sensitivity:1.5};s.lastQuote=123;E.upgradeQuoteSettings(s);
+ assert.deepEqual(s.settings,{spread:.012,depth:5,lot:120,sensitivity:1.5,levelSpacing:.014});assert.equal(s.lastQuote,0);
  s.settings.lot=80;E.upgradeQuoteSettings(s);assert.equal(s.settings.lot,80);
- let other=E.fresh(t);delete other.quotePolicyVersion;other.settings={spread:.04,depth:5,lot:125,sensitivity:2};E.upgradeQuoteSettings(other);assert.equal(other.settings.spread,.04);assert.equal(other.settings.lot,125);
+ let other=E.fresh(t);delete other.quotePolicyVersion;delete other.activeMakerVersion;other.settings={spread:.04,depth:5,lot:125,sensitivity:2};E.upgradeQuoteSettings(other);assert.equal(other.settings.spread,.04);assert.equal(other.settings.lot,125);
 });
 
 
@@ -252,7 +252,7 @@ test('limit short may rest without any bid, even before maker fallback',()=>{
 });
 test('maker has distant backstop on both sides and replenishes an exhausted side without printing money',()=>{
  let {s,a,k,end}=listing(),issued=s.issued;E.quote(s,end);
- let backups=s.orders.filter(o=>o.u==='mm'&&o.k===k&&o.backstop);assert.equal(backups.length,2);assert.equal(backups.find(o=>o.side==='buy').q,10);assert.equal(backups.find(o=>o.side==='sell').q,10);
+ let backups=s.orders.filter(o=>o.u==='mm'&&o.k===k&&o.backstop);assert.equal(backups.length,2);assert.equal(backups.find(o=>o.side==='buy').q,20);assert.equal(backups.find(o=>o.side==='sell').q,20);
  assert.ok(backups.find(o=>o.side==='buy').price< E.mark(s,k,end)*.9);assert.ok(backups.find(o=>o.side==='sell').price> E.mark(s,k,end)*1.1);
  s.orders=s.orders.filter(o=>!(o.u==='mm'&&o.k===k&&o.side==='buy'));
  E.ensureBackstop(s,end);let bid=s.orders.find(o=>o.u==='mm'&&o.k===k&&o.side==='buy');assert.ok(bid&&bid.backstop);assert.equal(s.issued,issued);E.assertState(s);
@@ -421,4 +421,53 @@ test('archive API never falls back to current trades for a deleted test month',a
  assert.deepEqual(await r.json(),{total:0,trades:[],names:{}});
  r=await handle(new Request('https://test.invalid/api/trades?month=2025-01'),{},store,{now:E.TEST_PURGE_AT});
  assert.deepEqual(await r.json(),{total:0,trades:[],names:{}});E.assertState(s);
+});
+
+test('three regions keep same-name listings, ownership, rank changes and IPOs separate',()=>{
+ let {s,a,b,names}=setup(),na=names.slice(),eu=names.slice();
+ [na[0],na[99]]=[na[99],na[0]];[eu[49],eu[99]]=[eu[99],eu[49]];na[1]='';
+ E.applySnapshot(s,{region:'NA',end:t,season:158,names:na},t);
+ E.applySnapshot(s,{region:'EU',end:t,season:158,names:eu},t);
+ let ap=E.propose(s,a,'P100',t),us=E.propose(s,a,'P100',t,'NA'),e=E.propose(s,a,'P100',t,'EU');
+ assert.equal(new Set([ap.k,us.k,e.k]).size,3);
+ assert.deepEqual([ap.name,us.name,e.name],['P100','P100-NA','P100-EU']);
+ assert.deepEqual([ap.rank,us.rank,e.rank],[100,1,50]);
+ assert.throws(()=>E.propose(s,a,'',t,'NA'));
+ for(let i of [ap,us,e])E.bid(s,a,{id:i.id,q:2,price:i.floor},t);
+ let end=t+1800000;
+ for(let [region,list] of [['AP',names],['NA',na],['EU',eu]])E.applySnapshot(s,{region,end,season:158,names:list},end);
+ E.tick(s,end);assert.equal(s.users[a].hold[ap.k],2);assert.equal(s.users[a].hold[us.k],2);assert.equal(s.users[a].hold[e.k],2);
+ [na[0],na[6]]=[na[6],na[0]];E.applySnapshot(s,{region:'NA',end:end+300000,season:158,names:na},end+300000);
+ assert.deepEqual([s.stocks[ap.k].rank,s.stocks[us.k].rank,s.stocks[e.k].rank],[100,7,50]);
+ let v=E.view(s,a,end+300000);assert.equal(v.candidates.filter(c=>c.name==='P100').length,3);
+ assert.equal(v.markets.NA.source.end,end+300000);assert.equal(v.markets.AP.source.end,end);
+ assert.equal(v.stocks.find(x=>x.id===us.k).region,'NA');E.assertState(s);
+});
+test('regional snapshot decoder preserves unnamed rank slots and rejects wrong region or partial-only feeds',()=>{
+ const names=['','Rex','M'],end=new Date(t).toISOString(),d={format:1,region:'US',mode:'standard',sample:false,season:158,names,snapshots:[{end,total:3,ranks:[0,1,2],consistency:'boundary_checked_not_atomic'}]};
+ let v=E.decodeSnapshot(d,'NA');assert.deepEqual(v.names,names);assert.equal(v.region,'NA');
+ assert.throws(()=>E.decodeSnapshot(d,'EU'));assert.throws(()=>E.decodeSnapshot({...d,snapshots:[{...d.snapshots[0],consistency:'prefix_double_checked_not_atomic'}]},'NA'));
+ let {s}=setup();E.applySnapshot(s,v,t);assert.equal(E.view(s,null,t).candidates.find(c=>c.region==='NA'&&c.name==='Rex').rank,2);
+});
+test('outage of one region does not cancel or stop other regions maker quotes',()=>{
+ let {s,a,names}=setup();E.applySnapshot(s,{region:'EU',end:t,season:158,names},t);
+ let ap=E.propose(s,a,'P100',t),eu=E.propose(s,a,'P100',t,'EU');E.admin(s,{action:'early-list',keys:[ap.k,eu.k]},t);
+ let later=t+31*60000;E.applySnapshot(s,{region:'AP',end:later,season:158,names},later);E.setRegionError(s,'EU','offline');E.tick(s,later);
+ assert.ok(s.orders.some(o=>o.u==='mm'&&o.k===ap.k));assert.equal(s.orders.some(o=>o.u==='mm'&&o.k===eu.k),false);
+ assert.equal(E.view(s,null,later).markets.EU.error,'offline');assert.equal(E.view(s,null,later).markets.AP.fresh,true);E.assertState(s);
+});
+test('formal settlement requires final snapshots of all listed regions and archives distinct prices',()=>{
+ let {s,a,names}=setup();let na=names.slice();[na[0],na[99]]=[na[99],na[0]];
+ E.applySnapshot(s,{region:'NA',end:t,season:158,names:na},t);
+ let ap=E.propose(s,a,'P100',t),us=E.propose(s,a,'P100',t,'NA');
+ for(let i of [ap,us])E.bid(s,a,{id:i.id,q:10,price:i.floor},t);
+ let end=t+1800000;E.applySnapshot(s,{end,season:158,names},end);E.applySnapshot(s,{region:'NA',end,season:158,names:na},end);E.tick(s,end);
+ let c=E.cutoff(s.month);E.applySnapshot(s,{end:c-300000,season:158,names},c-300000);assert.throws(()=>E.settle(s,c),/NA/);assert.equal(s.settled,false);
+ E.applySnapshot(s,{region:'NA',end:c-300000,season:158,names:na},c-300000);E.settle(s,c);
+ let h=s.history[0];assert.equal(h.rates[ap.k],150);assert.equal(h.rates[us.k],4500);assert.equal(h.sources.NA.end,c-300000);assert.equal(h.settlementStocks.find(x=>x.id===us.k).region,'NA');E.assertState(s);
+});
+test('maker refreshes live book in one minute without creating funds',()=>{
+ let {s,k,end}=listing(),issued=s.issued,prev=s.lastQuote;
+ E.tick(s,end+59000);assert.equal(s.lastQuote,prev);
+ E.tick(s,end+60000);assert.equal(s.lastQuote,end+60000);assert.equal(s.issued,issued);E.assertState(s);
 });
