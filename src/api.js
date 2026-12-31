@@ -17,28 +17,46 @@ export async function handle(req,env,store,{internal=false,now=Date.now()}={}){
   const codeHash=code?await hash(code):path==='/api/login'?await hash(String(d.code||'')):'';
   const token=['/api/register','/api/login'].includes(path)?random(32):null;
   const tokenHash=token?await hash(token):null;
-  const result=store.transact(s=>{
-    if(s.month===E.TEST_MONTH&&now<E.cutoff(s.month))s.testTop100Enabled=true;
-    if(path!=='/internal/sync')E.tick(s,now);
-    let u=Object.keys(s.accounts).find(k=>s.accounts[k].sessions.some(a=>a.hash===session&&a.exp>now))||null;
-    if(path==='/api/state'&&req.method==='GET')return E.view(s,u,now);
-    if(path==='/api/trades'&&req.method==='GET'){let m=url.searchParams.get('month'),arch=m&&s.history.find(a=>a.month===m);if(m===E.TEST_MONTH&&now>=E.TEST_PURGE_AT||m&&m!==s.month&&!arch)return {total:0,trades:[],names:{}};let list=arch?arch.tradeLog||[]:s.trades;let k=url.searchParams.get('stock'),uid=url.searchParams.get('player');list=list.filter(t=>(!k||t.k===k)&&(!uid||t.buyer===uid||t.seller===uid));let offset=Math.max(0,Math.min(list.length,Number(url.searchParams.get('offset'))||0));return {total:list.length,trades:list.slice().reverse().slice(offset,offset+100).map(E.publicTrade),names:arch?.stockNames||Object.fromEntries(Object.values(s.stocks).map(x=>[x.id,x.name]))};}
+  const result=store.transact(root=>{
+    E.prepareExchange(root,now);
+    if(path!=='/internal/sync')E.advanceExchange(root,now);
+    let s=root;
+    let selected=url.searchParams.get('season')||d.season;
+    if(path!=='/internal/sync'&&!['/api/register','/api/login','/api/logout','/api/admin/reset','/api/trades','/api/state'].includes(path)&&selected){
+      s=E.ledgerFor(root,selected);E.fail(s,'該賽季已結算，請重新整理');
+    }
+
+    let u=Object.keys(root.accounts).find(k=>root.accounts[k].sessions.some(a=>a.hash===session&&a.exp>now))||null;
+    if(path==='/api/state'&&req.method==='GET')return E.exchangeView(root,selected|| (url.searchParams.has('region')?E.regionMonth(now,E.regionCode(url.searchParams.get('region'))):root.month),u,now);
+    if(path==='/api/trades'&&req.method==='GET'){let m=url.searchParams.get('month'),arch=m&&root.history.find(a=>a.month===m),ledger=E.ledgerFor(root,m);if(!ledger&&!arch)return {total:0,trades:[],names:{}};let list=arch?arch.tradeLog||[]:ledger.trades;let k=url.searchParams.get('stock'),uid=url.searchParams.get('player');list=list.filter(t=>(!k||t.k===k)&&(!uid||t.buyer===uid||t.seller===uid));let offset=Math.max(0,Math.min(list.length,Number(url.searchParams.get('offset'))||0));return {total:list.length,trades:list.slice().reverse().slice(offset,offset+100).map(E.publicTrade),names:arch?.stockNames||Object.fromEntries(Object.values(ledger.stocks).map(x=>[x.id,x.name]))};}
     if(path==='/api/admin/audit'&&req.method==='GET'){E.fail(isAdmin,'需要管理員授權');return {audit:s.audit};}
     if(req.method!=='POST')throw Error('找不到功能');
     if(path==='/internal/sync'){
       E.fail(internal,'禁止外部同步');
-      if(now>=E.cutoff(s.month))E.tick(s,now);
       let feeds=Array.isArray(d.feeds)?d.feeds:[{region:d.region||'AP',snapshot:d.snapshot,error:d.error}];
-      let changed=false;
-      for(let feed of feeds){let region=E.regionCode(feed.region);if(feed.snapshot){try{let v=E.decodeSnapshot(feed.snapshot,region);if(E.applySnapshot(s,v,now))changed=true;}catch(e){E.setRegionError(s,region,e.message);}}else E.setRegionError(s,region,feed.error);}
-      if(changed)E.quote(s,now);
-      E.tick(s,now);return {ok:true};
+      for(let feed of feeds){
+        let region=E.regionCode(feed.region);
+        for(let ledger of [root,...Object.values(root.trailing)]){
+          // After regional close, still accept a newly delivered *pre-close* final snapshot.
+          if(!feed.snapshot){if(E.marketOpen(ledger,region,now))E.setRegionError(ledger,region,feed.error);continue;}
+          try{
+            let v=E.decodeSnapshot(feed.snapshot,region,ledger.month);
+            let previousMonth=E.month(Date.parse(ledger.month+'-01T00:00:00+08:00')-1);
+            let previous=root.trailing[previousMonth],prevSource=previous?E.regionSource(previous,region):root.history.find(h=>h.month===previousMonth)?.sources?.[region];
+            // Reject publisher lag across a rollover if the source still identifies the old official season.
+            if(prevSource?.season!=null&&v.season!=null&&v.season===prevSource.season)throw Error('等待官方新賽季快照');
+            E.applySnapshot(ledger,v,now);
+          }
+          catch(e){if(E.marketOpen(ledger,region,now))E.setRegionError(ledger,region,e.message);}
+        }
+      }
+      E.advanceExchange(root,now);return {ok:true};
     }
     if(path==='/api/register'){u=E.addAccount(s,d.name,codeHash,now);s.accounts[u].sessions.push({hash:tokenHash,exp:now+30*86400000});return {u,code};}
     if(path==='/api/login'){u=Object.keys(s.accounts).find(k=>s.accounts[k].name.toLowerCase()===String(d.name).trim().toLowerCase()&&safeEqual(s.accounts[k].hash,codeHash));E.fail(u,'帳號或登入碼錯誤');s.accounts[u].sessions=s.accounts[u].sessions.filter(a=>a.exp>now).slice(-9);s.accounts[u].sessions.push({hash:tokenHash,exp:now+30*86400000});return {u};}
     if(path==='/api/logout'){if(u)s.accounts[u].sessions=s.accounts[u].sessions.filter(a=>a.hash!==session);return {ok:true};}
-    if(path.startsWith('/api/admin/')){E.fail(isAdmin,'需要管理員授權');if(path==='/api/admin/reset'){E.fail(Object.hasOwn(s.accounts,d.u),'無此帳戶');s.accounts[d.u].hash=codeHash;s.accounts[d.u].sessions=[];E.audit(s,'管理員:重設登入碼',{u:d.u},now);return {code};}E.admin(s,d,now);return {ok:true};}
-    E.fail(u,'請先登入');
+    if(path.startsWith('/api/admin/')){E.fail(isAdmin,'需要管理員授權');if(path==='/api/admin/reset'){E.fail(Object.hasOwn(s.accounts,d.u),'無此帳戶');s.accounts[d.u].hash=codeHash;s.accounts[d.u].sessions=[];E.audit(s,'管理員:重設登入碼',{u:d.u},now);return {code};}if(d.action==='settle'){E.fail(now>=E.seasonEnd(s),'尚非賽季結算時間');E.advanceExchange(root,now,{forceMonth:s.month});}else E.admin(s,d,now);return {ok:true};}
+    E.fail(u,'請先登入');E.fail(s.users[u],'該帳號未參與此賽季');E.fail(!s.settled&&now<E.seasonEnd(s),'該賽季已休市');
     let filled,amended;let isTrade=['/api/order','/api/short','/api/cover','/api/amend','/api/finance-buy'].includes(path),orderId=isTrade?String(s.seq+1):null,tradeStart=s.trades.length;
     switch(path){
       case'/api/propose':E.propose(s,u,String(d.name),now,d.region||'AP');break;
