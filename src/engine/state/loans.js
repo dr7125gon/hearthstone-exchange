@@ -2,6 +2,7 @@ import {sum,values} from "../core/util.js";
 import {DAY,seasonEnd} from "../core/time.js";
 import {CREDIT_RATE,FINANCE_RATE} from "../core/constants.js";
 import {available} from "./orderbook.js";
+import {transfer} from "./ledger.js";
 
 export const due=l=>l?l.principal+l.interest:0;
 export const loans=a=>[a.creditLoan,...Object.values(a.financeLoans||{})].filter(Boolean);
@@ -17,7 +18,7 @@ export function payLoan(s,u,l,amount){
  if(!l||amount<=0)return 0;
  let n=Math.min(due(l),Math.floor(amount),Math.max(0,available(s,u)));
  let interest=Math.min(n,l.interest);l.interest-=interest;l.principal-=n-interest;
- s.users[u].cash-=n;s.bank+=n;return n;
+ transfer(s,u,'bank',n);return n;
 }
 export function trimLoans(a){if(a.creditLoan&&!due(a.creditLoan))a.creditLoan=null;for(let [k,l] of Object.entries(a.financeLoans||{}))if(!due(l))delete a.financeLoans[k];}
 export function payAll(s,u,amount){let a=s.users[u],paid=0;for(let l of loans(a)){paid+=payLoan(s,u,l,amount-paid);if(paid>=amount)break;}trimLoans(a);return paid;}

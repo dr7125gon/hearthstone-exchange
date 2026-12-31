@@ -1,3 +1,4 @@
+import {mint} from "../state/ledger.js";
 import {MILLION,TEST_MONTH,TEST_PURGE_AT,IPO_PRICING} from "../core/constants.js";
 import {month,cutoff,seasonEnd,marketOpen} from "../core/time.js";
 import {audit} from "../state/fresh.js";
@@ -9,7 +10,7 @@ import {ipoClose} from "../features/ipo.js";
 
 export function migrateBank(s,t){
  if(s.bankVersion===1)return;
- s.bankVersion=1;s.bank=Object.keys(s.users).length*MILLION;s.issued+=s.bank;s.bankLoss=0;
+ s.bankVersion=1;s.bank=0;mint(s,'bank',Object.keys(s.users).length*MILLION);s.bankLoss=0;
  for(let [u,a] of Object.entries(s.users)){
   a.creditLoan=null;a.financeLoans={};a.rescueFunding=0;a.marginCall=null;
   let records=s.audit.filter(e=>e.action==='破產'&&e.details?.u===u);

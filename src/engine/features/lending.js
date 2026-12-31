@@ -1,7 +1,7 @@
 import {safeEquity} from "../market/valuation.js";
 import {due,accrueBank,newLoan,payLoan,trimLoans} from "../state/loans.js";
 import {eligible,tradable} from "../market/access.js";
-import {p} from "../state/ledger.js";
+import {p,transfer} from "../state/ledger.js";
 import {fail,int,id,sum} from "../core/util.js";
 import {audit} from "../state/fresh.js";
 import {seasonEnd} from "../core/time.js";
@@ -12,7 +12,7 @@ import {assertState} from "../state/invariants.js";
 export function creditLimit(s,u,t){let a=s.users[u];return Math.max(0,Math.min(s.bank,Math.floor(Math.max(0,safeEquity(s,u,t))*.5)-due(a.creditLoan)));}
 export function borrowCredit(s,u,amount,t){
  eligible(s,t);let a=p(s,u);accrueBank(s,t);fail(!a.marginCall,'追繳中不可新增借貸');amount=int(amount);
- fail(amount<=creditLimit(s,u,t),'信貸額度或銀行資金不足');a.creditLoan??=newLoan(t);a.creditLoan.principal+=amount;a.cash+=amount;s.bank-=amount;audit(s,'信貸',{u,amount},t);
+ fail(amount<=creditLimit(s,u,t),'信貸額度或銀行資金不足');a.creditLoan??=newLoan(t);a.creditLoan.principal+=amount;transfer(s,'bank',u,amount);audit(s,'信貸',{u,amount},t);
 }
 export function repayBank(s,u,d,t){
  fail(!s.settled&&t<seasonEnd(s),'已休市');let a=p(s,u);accrueBank(s,t);let amount=int(d.amount);
@@ -30,11 +30,11 @@ export function financeBuy(s,u,d,t){
  for(let o of book(s,d.k,'sell')){if(o.u===u)continue;if(!market&&o.price>price)break;let n=Math.min(left,o.q,Math.floor(budget/o.price));q+=n;budget-=n*o.price;left-=n;if(!left)break;}
  if(!q){id(s);return 0;}
  let next=structuredClone(s),na=next.users[u],idx=next.trades.length,oid=id(next);
- next.bank-=maxBorrow;na.cash+=maxBorrow;
+ transfer(next,'bank',u,maxBorrow);
  let filled=route(next,{id:oid,u,k:d.k,side:'buy',q,price,t},t,market,true);
  let cost=sum(next.trades.slice(idx).filter(v=>v.buyOrder===oid).map(v=>v.q*v.price)),loan=Math.floor(cost/2);
  fail(loan<=maxBorrow,'融資額度不足');
- na.cash-=maxBorrow-loan;next.bank+=maxBorrow-loan;
+ transfer(next,u,'bank',maxBorrow-loan);
  if(loan){na.financeLoans??={};let l=na.financeLoans[d.k]??={...newLoan(t),shares:0};l.principal+=loan;l.shares+=filled;}
  audit(next,'融資買入',{u,k:d.k,filled,loan},t);assertState(next);Object.assign(s,next);return filled;
 }

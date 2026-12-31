@@ -3,7 +3,7 @@ import {due,payLoan,trimLoans,bankDebt,accrueBank,payAll} from "../state/loans.j
 import {MARGIN_GRACE,MILLION} from "../core/constants.js";
 import {audit} from "../state/fresh.js";
 import {cancel,book,available} from "../state/orderbook.js";
-import {get,move} from "../state/ledger.js";
+import {get,mint,transfer,move,releaseShort} from "../state/ledger.js";
 import {marketOpen} from "../core/time.js";
 import {stockRegion,id,fail} from "../core/util.js";
 import {route} from "../market/matching.js";
@@ -62,9 +62,9 @@ export function declareBankruptcy(s,u,t){
 }
 export function revive(s,u,t){
  eligible(s,t);let a=s.users[u];fail(a?.bankrupt,'只有已破產帳戶可復活');
- a.cash=MILLION;a.bankrupt=false;a.rescueFunding=(a.rescueFunding||0)+MILLION;s.issued+=MILLION;
+ mint(s,u,MILLION);a.bankrupt=false;a.rescueFunding=(a.rescueFunding||0)+MILLION;
  if(a.daily){a.daily.base+=MILLION;a.daily.last=MILLION;a.daily.lastTime=t;}
  audit(s,'破產復活',{u,issued:MILLION,rescueFunding:a.rescueFunding},t);
 }
-export function bankrupt(s,u,t){if(hasFrozen(s,u,t))return;let a=s.users[u];cancel(s,o=>o.u===u);for(let i of s.ipos)i.bids=i.bids.filter(b=>b.u!==u);for(let c of s.conditions.filter(c=>c.u===u&&c.status==='waiting'))c.status='cancelled';payAll(s,u,a.cash);writeOff(s,u,t);s.mm+=a.cash; a.cash=0;for(let [k,q] of Object.entries(a.hold))move(s,'mm',k,q);a.hold={};a.basis={};for(let [k,z] of Object.entries(a.short)){s.mm+=z.collateral+z.proceeds;let x=get(s,k);x.loaned-=z.q;audit(s,'借券違約',{u,k,shares:z.q},t);}a.short={};logBankruptcy(s,u,t);}
+export function bankrupt(s,u,t){if(hasFrozen(s,u,t))return;let a=s.users[u];cancel(s,o=>o.u===u);for(let i of s.ipos)i.bids=i.bids.filter(b=>b.u!==u);for(let c of s.conditions.filter(c=>c.u===u&&c.status==='waiting'))c.status='cancelled';payAll(s,u,a.cash);writeOff(s,u,t);transfer(s,u,'mm',a.cash);for(let [k,q] of Object.entries(a.hold))move(s,'mm',k,q);a.hold={};a.basis={};for(let [k,z] of Object.entries(a.short)){releaseShort(s,z,'mm');let x=get(s,k);x.loaned-=z.q;audit(s,'借券違約',{u,k,shares:z.q},t);}a.short={};logBankruptcy(s,u,t);}
 export function risk(s,t){for(let [u,a] of Object.entries(s.users)){if(a.bankrupt)continue;for(let [k,z] of Object.entries(a.short)){let x=get(s,k);if(x.status!=='live'||x.halt||x.ambiguous||!marketOpen(s,stockRegion(x),t))continue;if(z.forced||mark(s,k,t)*z.q-z.proceeds>=.75*z.collateral){z.forced=true;cancel(s,o=>o.u===u);cover(s,u,k,z.q,t,true);if(a.short[k]&&available(s,u)===0){for(let [lk,lq] of Object.entries(a.hold)){let lx=get(s,lk);if(lx.status==='live'&&!lx.ambiguous&&!lx.halt&&marketOpen(s,stockRegion(lx),t))route(s,{id:id(s),u,k:lk,side:'sell',q:lq,price:0,t},t,true);}if(a.short[k])cover(s,u,k,a.short[k].q,t,true);}}}if(Object.keys(a.short).length&&assets(s,u,t).equity<=0)bankrupt(s,u,t);}}

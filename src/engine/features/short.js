@@ -1,5 +1,5 @@
 import {tradable,openingAllowed} from "../market/access.js";
-import {p,get} from "../state/ledger.js";
+import {p,get,transfer,collateral} from "../state/ledger.js";
 import {int,fail,sum,id,stockRegion} from "../core/util.js";
 import {borrowReserved,available,book,lockedShares,cancel,coverOrders,reserve} from "../state/orderbook.js";
 import {route} from "../market/matching.js";
@@ -22,7 +22,7 @@ export function short(s,u,d,t){
  }
  return filled;
 }
-export function margin(s,u,k,amount){let a=p(s,u),z=a.short[k];fail(z,'沒有空單');amount=int(amount);fail(available(s,u)>=amount,'資金不足');a.cash-=amount;z.collateral+=amount;}
+export function margin(s,u,k,amount){let a=p(s,u),z=a.short[k];fail(z,'沒有空單');amount=int(amount);fail(available(s,u)>=amount,'資金不足');transfer(s,u,collateral(z),amount);}
 export function cover(s,u,k,q,t,forced=false,d={}){
  let x=get(s,k),a=p(s,u),z=a.short[k];fail(z,'無空單');
  if(!forced)tradable(s,k,t);else if(s.staggered&&!marketOpen(s,stockRegion(x),t))return 0;

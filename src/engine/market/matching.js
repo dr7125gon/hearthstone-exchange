@@ -1,9 +1,9 @@
 import {fail,id} from "../core/util.js";
-import {cash,hold,money,move,get} from "../state/ledger.js";
+import {cash,hold,transfer,move,get,releaseShort,collateral,proceeds} from "../state/ledger.js";
 import {reserve,available,lockedShares,borrowReserved,book} from "../state/orderbook.js";
 import {repayOnSale} from "../state/loans.js";
 
-export function execute(s,k,buyer,seller,q,price,t,kind='trade'){fail(q>0&&cash(s,buyer)>=q*price&&hold(s,seller,k)>=q,'資金或股票不足');money(s,buyer,-q*price);money(s,seller,q*price);let oldHold=hold(s,buyer,k);if(buyer!=='mm'){let a=s.users[buyer];a.basis??={};a.basis[k]=((a.basis[k]||0)*oldHold+q*price)/(oldHold+q);}move(s,seller,k,-q);if(seller!=='mm'&&!hold(s,seller,k))delete s.users[seller].basis?.[k];move(s,buyer,k,q);let x=get(s,k);x.last=price;x.volume+=q;s.trades.push({id:id(s),k,buyer,seller,q,price,t,kind,buyerPnl:null,sellerPnl:null});}
+export function execute(s,k,buyer,seller,q,price,t,kind='trade'){fail(q>0&&cash(s,buyer)>=q*price&&hold(s,seller,k)>=q,'資金或股票不足');transfer(s,buyer,seller,q*price);let oldHold=hold(s,buyer,k);if(buyer!=='mm'){let a=s.users[buyer];a.basis??={};a.basis[k]=((a.basis[k]||0)*oldHold+q*price)/(oldHold+q);}move(s,seller,k,-q);if(seller!=='mm'&&!hold(s,seller,k))delete s.users[seller].basis?.[k];move(s,buyer,k,q);let x=get(s,k);x.last=price;x.volume+=q;s.trades.push({id:id(s),k,buyer,seller,q,price,t,kind,buyerPnl:null,sellerPnl:null});}
 // Cover orders allocate a fixed portion of existing position collateral and short proceeds.
 // Adding to a short does not change the funding of already resting cover orders.
 export function portion(o,q){return {c:q===o.q?o.c:Math.floor(o.c*q/o.q),p:q===o.q?o.p:Math.floor(o.p*q/o.q)}}
@@ -17,24 +17,27 @@ export function canFill(s,o,q,price,resting){
 }
 export function fillOrder(s,buyer,seller,q,price,t){
  let k=buyer.k,x=get(s,k),cost=q*price,buyerPnl=null,sellerPnl=null;
+ // Release only the part allocated to this fill before paying the seller.
+ const allocation=buyer.kind==='cover'?portion(buyer,q):null;
+ if(allocation)releaseShort(s,s.users[buyer.u].short[k],buyer.u,allocation.c,allocation.p);
  // A short seller borrows existing maker shares and deposits matching cash.
  if(seller.kind==='short'){
-  move(s,'mm',k,-q);x.loaned+=q;money(s,seller.u,-cost);
+  move(s,'mm',k,-q);x.loaned+=q;
   let a=s.users[seller.u],z=a.short[k]??={q:0,entry:0,collateral:0,proceeds:0,forced:false};
-  z.entry=(z.entry*z.q+cost)/(z.q+q);z.q+=q;z.collateral+=cost;z.proceeds+=cost;
+  z.entry=(z.entry*z.q+cost)/(z.q+q);z.q+=q;transfer(s,seller.u,collateral(z),cost);transfer(s,buyer.u,proceeds(z),cost);
  }else{
   if(seller.u!=='mm'&&Number.isFinite(s.users[seller.u].basis?.[k]))sellerPnl=cost-q*s.users[seller.u].basis[k];
-  money(s,seller.u,cost);move(s,seller.u,k,-q);
+  transfer(s,buyer.u,seller.u,cost);move(s,seller.u,k,-q);
   if(seller.u!=='mm'){if(!hold(s,seller.u,k))delete s.users[seller.u].basis?.[k];repayOnSale(s,seller.u,k,cost,t);}
  }
  // A cover buyer returns the purchased shares directly to maker inventory.
  if(buyer.kind==='cover'){
-  let a=s.users[buyer.u],z=a.short[k],f=portion(buyer,q);
-  buyerPnl=f.p-cost;z.q-=q;z.collateral-=f.c;z.proceeds-=f.p;
-  money(s,buyer.u,f.c+f.p-cost);move(s,'mm',k,q);x.loaned-=q;
-  if(!z.q){buyerPnl+=z.proceeds;money(s,buyer.u,z.collateral+z.proceeds);delete a.short[k];}else z.entry=z.proceeds/z.q;
+  let a=s.users[buyer.u],z=a.short[k],f=allocation;
+  buyerPnl=f.p-cost;z.q-=q;
+  move(s,'mm',k,q);x.loaned-=q;
+  if(!z.q){buyerPnl+=z.proceeds;releaseShort(s,z,buyer.u);delete a.short[k];}else z.entry=z.proceeds/z.q;
  }else{
-  money(s,buyer.u,-cost);let old=hold(s,buyer.u,k);
+  let old=hold(s,buyer.u,k);
   if(buyer.u!=='mm'){let a=s.users[buyer.u];a.basis??={};a.basis[k]=((a.basis[k]||0)*old+cost)/(old+q);}
   move(s,buyer.u,k,q);
  }

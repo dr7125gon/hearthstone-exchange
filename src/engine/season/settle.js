@@ -6,7 +6,7 @@ import {accrueBank,bankDebt,payAll} from "../state/loans.js";
 import {syncAchievements,stockAchievementResult,achievementBook} from "../features/achievements.js";
 import {cancel} from "../state/orderbook.js";
 import {held,weight,settlementRate} from "../market/pricing.js";
-import {get} from "../state/ledger.js";
+import {transfer,get,releaseShort} from "../state/ledger.js";
 import {logBankruptcy,writeOff} from "../features/risk.js";
 import {REGIONS} from "../core/constants.js";
 import {audit} from "../state/fresh.js";
@@ -33,12 +33,12 @@ export function settle(s,t,force=false){
  if(denom){
   let budget=Math.min(s.pool,Math.round(sum(awards.map(a=>a.exact)))),remaining=budget-sum(awards.map(a=>Math.floor(a.exact)));
   awards.sort((a,b)=>(b.exact%1)-(a.exact%1)||Number(a.u)-Number(b.u));
-  for(let a of awards){let extra=remaining>0&&a.exact%1>0?1:0;let n=Math.floor(a.exact)+extra;remaining-=extra;awardCash[a.u]=n;s.pool-=n;}
+  for(let a of awards){let extra=remaining>0&&a.exact%1>0?1:0;let n=Math.floor(a.exact)+extra;remaining-=extra;awardCash[a.u]=n;}
  }
  let results=[];
  for(let [u,a] of Object.entries(s.users)){
   let initialCash=a.cash,longPaid=awardCash[u]||0,shortReleased=0,shortDue=0,positions=[];
-  a.cash+=longPaid;
+  transfer(s,'pool',u,longPaid);
   let parts=Object.entries(a.hold).map(([k,q])=>({k,q,exact:q*(rates[k]||0)}));
   let extra=longPaid-sum(parts.map(p=>Math.floor(p.exact)));
   parts.sort((a,b)=>(b.exact%1)-(a.exact%1)||Number(a.k)-Number(b.k));
@@ -51,15 +51,16 @@ export function settle(s,t,force=false){
   // All collateral and all short claims are netted together; order of stocks cannot cause default.
   for(let [k,z] of Object.entries(a.short)){
    let release=z.collateral+z.proceeds,due=Math.round(z.q*(rates[k]||0)),pnl=z.proceeds-due;
-   shortReleased+=release;shortDue+=due;
+   // Preserve references to the pre-settlement position.
+   a.short[k]={...z};releaseShort(s,a.short[k],u);shortReleased+=release;shortDue+=due;
    positions.push({k,side:'short',q:z.q,price:rates[k]||0,amount:-due,released:release,pnl});
    stockAchievementResult(s,u,get(s,k).name,'anti',pnl,s.month,t);
   }
-  a.cash+=shortReleased;let shortPaid=Math.min(a.cash,shortDue);a.cash-=shortPaid;s.mm+=shortPaid;
+  let shortPaid=Math.min(a.cash,shortDue);transfer(s,u,'mm',shortPaid);
   if(shortPaid<shortDue)logBankruptcy(s,u,t);
   let bankDue=bankDebt(a),bankPaid=payAll(s,u,a.cash),bankUnpaid=bankDebt(a);
   if(bankUnpaid>0){writeOff(s,u,t);logBankruptcy(s,u,t);}
-  let forfeited=0;if(a.bankrupt){forfeited=a.cash;s.mm+=a.cash;a.cash=0;}
+  let forfeited=0;if(a.bankrupt){forfeited=a.cash;transfer(s,u,'mm',a.cash);}
   let score=a.cash-(a.rescueFunding||0);
   fail(initialCash+longPaid+shortReleased-shortPaid-bankPaid-forfeited===a.cash,'結算現金不平衡');
   results.push({u,cash:a.cash,score,bankrupt:a.bankrupt,bankruptcies:a.bankruptcies||0,rescueFunding:a.rescueFunding||0,
@@ -67,7 +68,7 @@ export function settle(s,t,force=false){
   a.hold={};a.basis={};a.short={};a.marginCall=null;
   let b=achievementBook(s.accounts[u]);b.peak=Math.max(b.peak,score);
  }
- if(s.pool){s.mm+=s.pool;s.pool=0;}
+ if(s.pool){transfer(s,'pool','mm',s.pool);}
  results.sort((a,b)=>b.score-a.score||b.cash-a.cash);
  s.history.push({month:s.month,t,source:s.source,sources:Object.fromEntries(REGIONS.map(r=>[r,marketState(s,r).source])),forced:!!force,rates,settlementStocks,results,finalMM:s.mm,finalBank:s.bank,bankLoss:s.bankLoss,issued:s.issued,tradeLog:s.trades,stockNames:Object.fromEntries(values(s.stocks).map(x=>[x.id,x.name]))});
  for(let x of values(s.stocks)){x.status=x.status==='delisted'?'delisted':'settled';x.inventory=0;x.loaned=0;}
