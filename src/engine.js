@@ -1,55 +1,14 @@
-import {regionCode,fail,values,id,owns,sum,stockRegion,rawStockName,int,displayStockName} from "./engine/core/util.js";
-import {marketCutoff,snapshotMonth,month,seasonEnd,DAY,marketOpen,regionMonth,dayStart,taipeiDay,cutoff,REGION_OFFSET} from "./engine/core/time.js";
-import {MILLION,HOUR,CREDIT_RATE,FINANCE_RATE,SETTLEMENT_CAP,TEST_MONTH,IPO_PRICING,IPO_SHARES,MARGIN_GRACE,STEP,REGIONS,TEST_PURGE_AT} from "./engine/core/constants.js";
+import {marketCutoff,marketOpen,seasonEnd,regionMonth,dayStart,month,taipeiDay,snapshotMonth,cutoff,REGION_OFFSET} from "./engine/core/time.js";
+import {HOUR,SETTLEMENT_CAP,TEST_MONTH,IPO_PRICING,IPO_SHARES,MARGIN_GRACE,MILLION,STEP,REGIONS,TEST_PURGE_AT} from "./engine/core/constants.js";
+import {get,hold,cash,money,move,p} from "./engine/state/ledger.js";
+import {stockRegion,sum,values,fail,id,regionCode,rawStockName,owns,int,displayStockName} from "./engine/core/util.js";
+import {book,reserve,available,lockedShares,borrowReserved,active,cancel,coverOrders} from "./engine/state/orderbook.js";
+import {bankDebt,repayOnSale,due,accrueBank,newLoan,payLoan,trimLoans,payAll} from "./engine/state/loans.js";
+import {marketState,regionFresh} from "./engine/state/regions.js";
+import {assertState} from "./engine/state/invariants.js";
+import {audit,fresh,credit} from "./engine/state/fresh.js";
 export * from "./engine/index.js";
 
-function marketState(s,r='AP',create=false){r=regionCode(r);if(r==='AP')return s;if(create){s.regional??={};return s.regional[r]??={source:null,sourceError:'等待該區快照',candidates:[]};}return s.regional?.[r]||{source:null,sourceError:'等待該區快照',candidates:[]};}
-const regionFresh=(s,r,t)=>{let source=marketState(s,r).source;let asOf=s.staggered?Math.min(t,marketCutoff(s,r)):t;return !!source&&asOf-source.end<=30*60000&&snapshotMonth(s,source.end,r)===s.month;};
-export const regionSource=(s,r)=>marketState(s,r).source;
-export function setRegionError(s,r,message){marketState(s,r,true).sourceError=String(message||'資料同步失敗').slice(0,250);}
-export function fresh(t=Date.now()){return {version:1,month:month(t),seq:0,accounts:{},users:{},stocks:{},candidates:[],orders:[],ipos:[],trades:[],conditions:[],history:[],audit:[],mm:0,pool:0,bank:0,bankVersion:1,bankLoss:0,issued:0,paused:false,source:null,sourceError:'尚無快照',settled:false,settings:{spread:.012,depth:5,lot:120,sensitivity:2,levelSpacing:.014},quotePolicyVersion:1,backstopVersion:1,activeMakerVersion:1,lastQuote:0};}
-export function audit(s,action,details,t){s.audit.push({t,action,details});}
-function credit(s,u){s.users[u]={cash:MILLION,hold:{},basis:{},short:{},bankrupt:false,creditLoan:null,financeLoans:{},bankruptcies:0,rescueFunding:0,marginCall:null};s.mm+=MILLION;s.pool+=MILLION;s.bank+=MILLION;s.issued+=4*MILLION;}
-export function addAccount(s,name,hash,t){name=String(name).trim();fail(/^[\p{L}\p{N}_-]{2,24}$/u.test(name),'帳號限 2–24 字（文字、數字、底線、連字號）');fail(!values(s.accounts).some(a=>a.name.toLowerCase()===name.toLowerCase()),'帳號已存在');fail(!s.settled&&t<seasonEnd(s),'市場已休市');const u=id(s);s.accounts[u]={name,hash,sessions:[],bankruptcies:0};credit(s,u);s.users[u].daily={date:new Date(t+8*HOUR).toISOString().slice(0,10),base:MILLION,baseTime:t,last:MILLION,lastTime:t,history:[]};audit(s,'註冊',{u,issued:4*MILLION},t);return u}
-const p=(s,u)=>{const x=owns(s.users,u)&&s.users[u];fail(x&&!x.bankrupt,'帳戶無交易資格');return x};
-const get=(s,k)=>{const x=owns(s.stocks,k)&&s.stocks[k];fail(x,'股票不存在');return x};
-const hold=(s,u,k)=>u==='mm'?get(s,k).inventory:(s.users[u]?.hold[k]||0);
-function move(s,u,k,q){if(u==='mm')get(s,k).inventory+=q;else{s.users[u].hold[k]=(s.users[u].hold[k]||0)+q;if(!s.users[u].hold[k])delete s.users[u].hold[k];}}
-const cash=(s,u)=>u==='mm'?s.mm:s.users[u].cash;
-function money(s,u,n){if(u==='mm')s.mm+=n;else s.users[u].cash+=n;}
-const active=s=>s.orders.filter(o=>o.q>0);
-const reserve=o=>o.kind==='cover'?Math.max(0,o.q*o.price-o.c-o.p):o.side==='buy'||o.kind==='short'?o.q*o.price:0;
-const lockedCash=(s,u)=>sum(active(s).filter(o=>o.u===u).map(reserve))+sum(s.ipos.filter(i=>i.status==='open').flatMap(i=>i.bids.filter(b=>b.u===u).map(b=>b.q*b.price)));
-const lockedShares=(s,u,k)=>sum(active(s).filter(o=>o.u===u&&o.k===k&&o.side==='sell'&&o.kind!=='short').map(o=>o.q));
-const borrowReserved=(s,k)=>sum(active(s).filter(o=>o.k===k&&o.kind==='short').map(o=>o.q));
-const coverOrders=(s,u,k)=>active(s).filter(o=>o.u===u&&o.k===k&&o.kind==='cover');
-export const available=(s,u)=>cash(s,u)-lockedCash(s,u);
-function book(s,k,side){return active(s).filter(o=>o.k===k&&o.side===side).sort((a,b)=>(side==='buy'?b.price-a.price:a.price-b.price)||Number(a.id)-Number(b.id))}
-function cancel(s,selector){s.orders=s.orders.filter(o=>!selector(o));}
-const due=l=>l?l.principal+l.interest:0;
-const loans=a=>[a.creditLoan,...Object.values(a.financeLoans||{})].filter(Boolean);
-export const bankDebt=a=>sum(loans(a).map(due));
-function accrue(l,rate,t){
- if(!l)return;let elapsed=Math.max(0,t-l.last);if(!elapsed)return;
- let accrued=l.principal*rate*elapsed/DAY+(l.carry||0),n=Math.floor(accrued);
- l.interest+=n;l.carry=accrued-n;l.last=t;
-}
-export function accrueBank(s,t){t=Math.min(t,seasonEnd(s));for(let a of values(s.users)){accrue(a.creditLoan,CREDIT_RATE,t);for(let l of Object.values(a.financeLoans||{}))accrue(l,FINANCE_RATE,t);}}
-function newLoan(t){return {principal:0,interest:0,carry:0,last:t};}
-function payLoan(s,u,l,amount){
- if(!l||amount<=0)return 0;
- let n=Math.min(due(l),Math.floor(amount),Math.max(0,available(s,u)));
- let interest=Math.min(n,l.interest);l.interest-=interest;l.principal-=n-interest;
- s.users[u].cash-=n;s.bank+=n;return n;
-}
-function trimLoans(a){if(a.creditLoan&&!due(a.creditLoan))a.creditLoan=null;for(let [k,l] of Object.entries(a.financeLoans||{}))if(!due(l))delete a.financeLoans[k];}
-function payAll(s,u,amount){let a=s.users[u],paid=0;for(let l of loans(a)){paid+=payLoan(s,u,l,amount-paid);if(paid>=amount)break;}trimLoans(a);return paid;}
-function repayOnSale(s,u,k,amount,t){
- let a=s.users[u],l=a.financeLoans?.[k];if(!l)return;
- accrue(l,FINANCE_RATE,Math.min(t,seasonEnd(s)));payLoan(s,u,l,amount);
- l.shares=Math.min(l.shares,a.hold[k]||0);trimLoans(a);
-}
-export function assertState(s){for(let old of Object.values(s.trailing||{}))assertState(old);let total=s.mm+s.pool+(s.bank||0)+sum(values(s.users).map(a=>a.cash+sum(values(a.short).map(z=>z.collateral+z.proceeds))));fail(total===s.issued,'資金帳本不平衡 '+total+' / '+s.issued);fail(s.mm>=0&&s.pool>=0&&(s.bank||0)>=0&&available(s,'mm')>=0,'系統資金不足');for(let [u,a] of Object.entries(s.users)){fail(a.cash>=0&&available(s,u)>=0,'玩家資金不足');for(let l of loans(a))fail(Number.isSafeInteger(l.principal)&&l.principal>=0&&Number.isSafeInteger(l.interest)&&l.interest>=0,'銀行貸款帳本不平衡');for(let [k,q] of Object.entries(a.hold))fail(q>=0&&lockedShares(s,u,k)<=q,'玩家股票不足');for(let [k,z] of Object.entries(a.short)){let os=coverOrders(s,u,k);fail(sum(os.map(o=>o.q))<=z.q&&sum(os.map(o=>o.c))<=z.collateral&&sum(os.map(o=>o.p))<=z.proceeds,'回補鎖定額不平衡');}for(let o of active(s).filter(o=>o.u===u&&o.kind==='cover'))fail(!!a.short[o.k],'回補委託無空單');}for(let x of values(s.stocks).filter(x=>['live','ipo'].includes(x.status))){fail(x.inventory>=0&&lockedShares(s,'mm',x.id)+borrowReserved(s,x.id)<=x.inventory,'造市庫存不足');fail(x.inventory+sum(values(s.users).map(a=>a.hold[x.id]||0))===x.supply,'股票帳本不平衡');fail(x.loaned===sum(values(s.users).map(a=>a.short[x.id]?.q||0)),'借券帳本不平衡');}}
 export const weight=r=>r>0?(r<=50?3:1)/Math.sqrt(r):0;
 export const ref=r=>Math.max(1,Math.round(1000*weight(r)));
 export const ipoFloor=r=>Math.max(10,Math.min(100,Math.round(ref(r)*.10)));
