@@ -1,7 +1,12 @@
-
-export const MILLION=1000000, STEP=300000, HOUR=3600000, TEST_MONTH='2026-12', SETTLEMENT_CAP=1500;
-export const IPO_SHARES=5000;
-export const IPO_PRICING='heat-v1';
-export const REGIONS=['AP','NA','EU'];
-export const CREDIT_RATE=.01,FINANCE_RATE=.005,MARGIN_GRACE=15*60000;
-export const TEST_PURGE_AT=Date.parse('2027-01-01T17:00:00+08:00');
+export const MILLION = 1000000,
+  STEP = 300000,
+  HOUR = 3600000,
+  TEST_MONTH = '2026-12',
+  SETTLEMENT_CAP = 1500;
+export const IPO_SHARES = 5000;
+export const IPO_PRICING = 'heat-v1';
+export const REGIONS = ['AP', 'NA', 'EU'];
+export const CREDIT_RATE = 0.01,
+  FINANCE_RATE = 0.005,
+  MARGIN_GRACE = 15 * 60000;
+export const TEST_PURGE_AT = Date.parse('2027-01-01T17:00:00+08:00');
