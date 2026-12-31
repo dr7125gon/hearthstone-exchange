@@ -60,11 +60,34 @@ export function todayRealized(s, t) {
   }
   return result;
 }
-export function view(s, u, t) {
-  let accounts = Object.fromEntries(Object.entries(s.accounts).map(([id, a]) => [id, a.name]));
-  accounts.mm = '造市商';
-  let closes = previousCloses(s, t),
-    realized = todayRealized(s, t);
+// Public market data is computed without an account or session. The combined
+// /api/state response still includes personal data and must remain no-store.
+export function marketStatus(s, t) {
+  return {
+    source: s.source,
+    error: s.sourceError,
+    markets: Object.fromEntries(
+      REGIONS.map((r) => {
+        let m = marketState(s, r);
+        return [
+          r,
+          {
+            source: m.source,
+            error: m.sourceError,
+            fresh: regionFresh(s, r, t),
+            open: marketOpen(s, r, t),
+            cutoff: marketCutoff(s, r),
+            convergence: convergence(s, t, r),
+            opens:
+              Date.parse(s.month + '-01T00:00:00+08:00') + (s.staggered ? REGION_OFFSET[r] : 0),
+          },
+        ];
+      }),
+    ),
+  };
+}
+export function publicMarket(s, t) {
+  const closes = previousCloses(s, t);
   let stocks = values(s.stocks).map((x) => ({
     ...x,
     region: stockRegion(x),
@@ -87,6 +110,20 @@ export function view(s, u, t) {
       }),
     ),
   }));
+  return {
+    ...marketStatus(s, t),
+    stocks,
+    candidates: REGIONS.flatMap((r) =>
+      marketState(s, r)
+        .candidates.filter((c) => c.rank <= 500)
+        .map((c) => ({ ...c, region: r, ipoFloor: ipoFloor(c.rank) })),
+    ),
+  };
+}
+export function view(s, u, t) {
+  let accounts = Object.fromEntries(Object.entries(s.accounts).map(([id, a]) => [id, a.name]));
+  accounts.mm = '造市商';
+  const realized = todayRealized(s, t);
   let users = Object.entries(s.users)
     .map(([id, a]) => {
       let value = assets(s, id, t),
@@ -113,38 +150,13 @@ export function view(s, u, t) {
     test: isTestMonth(s.month),
     paused: s.paused,
     settled: s.settled,
-    source: s.source,
-    error: s.sourceError,
-    markets: Object.fromEntries(
-      REGIONS.map((r) => {
-        let m = marketState(s, r);
-        return [
-          r,
-          {
-            source: m.source,
-            error: m.sourceError,
-            fresh: regionFresh(s, r, t),
-            open: marketOpen(s, r, t),
-            cutoff: marketCutoff(s, r),
-            convergence: convergence(s, t, r),
-            opens:
-              Date.parse(s.month + '-01T00:00:00+08:00') + (s.staggered ? REGION_OFFSET[r] : 0),
-          },
-        ];
-      }),
-    ),
+    ...publicMarket(s, t),
     mm: s.mm,
     pool: s.pool,
     bank: s.bank,
     bankLoss: s.bankLoss,
     issued: s.issued,
     accounts,
-    stocks,
-    candidates: REGIONS.flatMap((r) =>
-      marketState(s, r)
-        .candidates.filter((c) => c.rank <= 500)
-        .map((c) => ({ ...c, region: r, ipoFloor: ipoFloor(c.rank) })),
-    ),
     ipos: s.ipos.map((a) => ipoView(s, a, u)),
     users,
     u,

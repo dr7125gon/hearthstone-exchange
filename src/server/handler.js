@@ -46,6 +46,8 @@ export async function handle(req, env, store, { internal = false, now = Date.now
     }
     if (route.auth === 'internal') fail(internal, '禁止外部同步');
     if (route.auth === 'admin') fail(isAdmin(req, env), '需要管理員授權');
+    // The indexed reader is available only on the public trades route.
+    if(path==='/api/trades'&&store.tradePage)return json(await store.tradePage(url.searchParams),200);
     const d = await body(req, internal);
     const session = ['optional', 'player'].includes(route.auth) ? await sessionHash(req) : null;
     if (route.auth === 'player') fail(session, '請先登入');
