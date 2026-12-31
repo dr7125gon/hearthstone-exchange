@@ -1,6 +1,6 @@
 import {isTestMonth} from "../core/policy.js";
 import {values,fail} from "../core/util.js";
-import {assets} from "../market/valuation.js";
+import {accountEquity} from "../market/valuation.js";
 
 export const STOCK_ACHIEVEMENT=100000,SHAREHOLDER_PERCENT=20;
 export const WEALTH_TITLES=[[2000000,'百萬富翁'],[5000000,'股市大亨'],[10000000,'資本巨獸'],[50000000,'華爾街之王']];
@@ -39,7 +39,7 @@ export function syncAchievements(s,t){
   s.achievementCursor=s.trades.length;
  }
  for(let [u,a] of Object.entries(s.users)){
-  let b=achievementBook(s.accounts[u]);b.peak=Math.max(b.peak,assets(s,u,t).equity-(a.rescueFunding||0));
+  let b=achievementBook(s.accounts[u]);b.peak=Math.max(b.peak,accountEquity(s,u,t)-(a.rescueFunding||0));
   for(let [k,q] of Object.entries(a.hold)){
    let x=s.stocks[k];if(!x||x.status!=='live'||x.ambiguous||x.supply<=0||q<=0)continue;
    let key='shareholder:'+x.name,z=b.stocks[key]??={best:0,earnedAt:null};
