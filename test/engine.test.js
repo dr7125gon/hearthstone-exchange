@@ -1,7 +1,8 @@
 import test from 'node:test';import assert from 'node:assert/strict';import * as E from '../src/engine.js';
 const t=Date.parse('2026-12-30T20:00:00+08:00');
 function setup(){let s=E.fresh(t),a=E.addAccount(s,'alice','hash',t),b=E.addAccount(s,'bob','hash',t);let names=Array.from({length:2000},(_,i)=>'P'+(i+1));E.applySnapshot(s,{end:t,season:158,names},t);return {s,a,b,names};}
-function listing(){let {s,a,b,names}=setup();let i=E.propose(s,a,'P100',t);E.bid(s,a,{id:i.id,price:200,q:100},t);let end=t+30*60000;E.applySnapshot(s,{end,season:158,names},end);E.tick(s,end);E.assertState(s);return {s,a,b,k:i.k,end,names};}
+// Historical 100-coin acquisition fixture for existing trading/P&L regression tests.
+function listing(){let {s,a,b,names}=setup();let i=E.propose(s,a,'P100',t);delete i.pricing;i.floor=E.ref(i.rank);E.bid(s,a,{id:i.id,price:200,q:100},t);let end=t+30*60000;E.applySnapshot(s,{end,season:158,names},end);E.tick(s,end);E.assertState(s);return {s,a,b,k:i.k,end,names};}
 test('IPO uniform price, reserve, conservation, anonymous book and no fake trades',()=>{let {s,a,k}=listing();assert.equal(s.users[a].hold[k],100);assert.equal(s.stocks[k].last,100);assert.equal(s.stocks[k].inventory,9900);assert.equal(E.view(s,null,t).ipos[0].bids,undefined);assert.equal(E.view(s,null,t).stocks[0].book.buy[0].u,undefined);E.assertState(s)});
 test('market trade and limit orders reserve funds; cancellation restores',()=>{let {s,a,b,k,end}=listing();let cash=s.users[b].cash;assert.equal(E.order(s,b,{k,side:'buy',type:'market',q:10},end),10);assert.ok(s.users[b].cash<cash);E.order(s,b,{k,side:'sell',type:'limit',q:5,price:99999},end);let o=s.orders.find(o=>o.u===b);assert.ok(o);E.revoke(s,b,o.id);E.assertState(s);});
 test('short and cover conserve shares and money',()=>{let {s,b,k,end}=listing();E.short(s,b,{k,q:10},end);assert.equal(s.users[b].short[k].q,10);E.assertState(s);E.quote(s,end+300000);assert.equal(E.cover(s,b,k,10,end+300000),10);assert.equal(s.users[b].short[k],undefined);E.assertState(s)});
@@ -363,8 +364,8 @@ test('new monthly settlement stock profits count toward titles, and official rol
  let t=Date.parse('2027-01-30T20:00:00+08:00'),{s,a,b,names}=setupAt(t);E.tick(s,t);E.propose(s,a,'P1',t);let i=E.propose(s,b,'P1',t);E.bid(s,a,{id:i.id,price:3000,q:100},t);let end=t+7200000;
  E.applySnapshot(s,{end,season:158,names},end);E.tick(s,end);
  let c=E.cutoff(s.month);E.applySnapshot(s,{end:c-300000,season:158,names},c-300000);E.tick(s,c);
- let row=E.view(s,a,c).achievements.find(x=>x.id==='fan:P1');assert.equal(row.progress,150000);assert.equal(row.unlocked,true);
- E.tick(s,c+1);assert.equal(E.view(s,a,c+1).achievements.find(x=>x.id==='fan:P1').progress,150000);E.assertState(s);
+ let row=E.view(s,a,c).achievements.find(x=>x.id==='fan:P1');assert.equal(row.progress,450000-100*i.price);assert.equal(row.unlocked,true);
+ E.tick(s,c+1);assert.equal(E.view(s,a,c+1).achievements.find(x=>x.id==='fan:P1').progress,450000-100*i.price);E.assertState(s);
 });
 
 
@@ -574,4 +575,38 @@ test('API selects ledger by market and routes all mutations by explicit season',
  let r=await req('/api/order',{season:'2026-12',k:listed.id,side:'buy',type:'market',q:1});assert.equal(r.status,200);
  assert.equal(s.users[u].cash,1000000);assert.equal(s.trailing['2026-12'].users[u].hold[listed.id],1);
  r=await req('/api/order',{season:'2027-01',k:listed.id,side:'buy',type:'market',q:1});assert.equal(r.status,400);
+});
+
+
+test('new IPO floor uses rank only weakly and no-demand reference is not a fake trade',()=>{
+ const {s,a,names}=setup();const i=E.propose(s,a,'P1',t);
+ assert.equal(i.floor,100);assert.equal(E.ipoFloor(100),10);assert.equal(i.pricing,E.IPO_PRICING);
+ let v=E.view(s,a,t).ipos.find(x=>x.id===i.id);assert.equal(v.indicativePrice,100);assert.equal(v.indicativeAllocated,0);assert.equal(v.bidderCount,0);
+ const end=t+1800000;E.applySnapshot(s,{end,season:158,names},end);E.tick(s,end);
+ assert.equal(i.price,100);assert.equal(s.stocks[i.k].last,null);assert.equal(s.trades.length,0);
+ assert.equal(s.stocks[i.k].anchor,100/E.ref(1));E.assertState(s);
+});
+test('IPO price follows real demand, small extreme bid and low bid do not distort indicative price',()=>{
+ const {s,a,b,names}=setup();const i=E.propose(s,a,'P1',t);
+ E.bid(s,a,{id:i.id,price:900000,q:1},t);assert.equal(E.ipoAuction(s,i).price,100);
+ E.bid(s,b,{id:i.id,price:1000,q:500},t);
+ let price=E.ipoAuction(s,i).price;assert.equal(price,109);
+ const c=E.addAccount(s,'charlie','hash',t);
+ E.bid(s,c,{id:i.id,price:100,q:100},t);
+ const prev=E.view(s,a,t).ipos.find(x=>x.id===i.id);
+ assert.equal(prev.indicativePrice,price);assert.equal(prev.demand,601);assert.equal(prev.indicativeAllocated,501);
+ assert.equal(prev.bidderCount,3);assert.equal(prev.bids,undefined);assert.equal(prev.myBid.u,a);
+ let cash=s.users[b].cash,end=t+1800000;E.applySnapshot(s,{end,season:158,names},end);E.tick(s,end);
+ assert.equal(i.price,price);assert.equal(s.users[b].cash,cash-500*price);assert.equal(s.users[c].hold[i.k],undefined);
+ assert.equal(s.stocks[i.k].last,price);assert.equal(s.stocks[i.k].inventory,9499);E.assertState(s);
+});
+test('full IPO uses funded marginal bid, price improves monotonically as demand increases and cancellation removes demand',()=>{
+ const {s,a,b,names}=setup();const i=E.propose(s,a,'P1',t);
+ E.bid(s,a,{id:i.id,price:200,q:2500},t);assert.equal(E.ipoAuction(s,i).price,125);
+ E.bid(s,b,{id:i.id,price:200,q:2500},t);assert.equal(E.ipoAuction(s,i).price,200);
+ E.bid(s,b,{id:i.id,q:0},t);assert.equal(E.ipoAuction(s,i).price,125);
+ E.bid(s,b,{id:i.id,price:200,q:3000},t);
+ assert.equal(E.ipoAuction(s,i).price,200);assert.equal(E.ipoAuction(s,i).allocated,5000);
+ let end=t+1800000;E.applySnapshot(s,{end,season:158,names},end);E.tick(s,end);
+ assert.equal(i.price,200);assert.equal(s.users[a].hold[i.k]+s.users[b].hold[i.k],5000);E.assertState(s);
 });
