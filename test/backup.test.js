@@ -12,6 +12,7 @@ function mock(){
   if(name==='backup_exchange_cas'&&forceConflict){forceConflict=false;row.revision++;return false;}
   if(name==='backup_exchange_seed'){if(row.ledger||row.enabled)return false;Object.assign(row,{ledger:args.new_ledger,mode:args.new_mode});}
   if(name==='backup_exchange_enable')row.enabled=args.new_enabled;
+  if(name==='backup_exchange_replicate'){if(row.enabled||row.mode==='isolated'||args.remote_revision<=(row.sourceRevision??-1))return false;Object.assign(row,{ledger:args.new_ledger,mode:'migrated',sourceRevision:args.remote_revision,lastSyncAt:new Date().toISOString()});}
   if(name==='backup_exchange_cas'){if(!row.enabled)return false;row.ledger=args.new_ledger;}
   row.revision++;return true;
  };
@@ -56,4 +57,32 @@ test('actual trade through independent API and optimistic-lock retry retains fun
  const r=await f(request('/api/order',{k,side:'buy',type:'market',q:1},null,token));
  assert.equal(r.status,200,JSON.stringify(await r.clone().json()));assert.equal((await r.json()).filled,1);
  const after=JSON.parse(m.getRow().ledger);assert.equal(after.users[a].hold[k],1);assert.equal(after.trades.length,1);E.assertState(after);
+});
+
+test('standby pulls newest authenticated full ledger, rejects stale source and active overwrite, manual fence',async()=>{
+ const m=mock(),now=Date.now(),state=E.fresh(now);E.addAccount(state,'replica-user','hash',now);
+ let remote={format:1,source:'cloudflare',active:true,revision:2,exportedAt:now,ledger:state};
+ let primary='active';
+ const fetcher=async(url,options={})=>{
+  if(String(url).endsWith('/status'))return Response.json({role:primary});
+  assert.equal(options.headers['x-replication-key'],'replica-secret');
+  return Response.json(remote);
+ };
+ const f=createBackupHandler({...env,REPLICATION_KEY:'replica-secret',REPLICATION_PEER_URL:'https://primary.example/api/replication/export'},m.rpc,async()=>[],fetcher);
+ let r=await f(request('/control/pull',{},'admin-test'));assert.equal(r.status,200);assert.equal(m.getRow().sourceRevision,2);
+ remote={...remote,revision:1};r=await f(request('/control/pull',{},'admin-test'));assert.equal((await r.json()).unchanged,true);
+ assert.equal(m.getRow().sourceRevision,2);
+ assert.equal((await f(request('/control/enable',{enabled:true,confirm:'原站已停止交易'},'admin-test'))).status,409);
+ primary='standby';
+ remote={...remote,active:false,revision:3};
+ assert.equal((await f(request('/control/pull',{},'admin-test'))).status,503);
+ assert.equal((await f(request('/control/pull',{confirm:'來源已凍結'},'admin-test'))).status,200);
+ assert.equal(m.getRow().sourceRevision,3);
+ assert.equal((await f(request('/control/enable',{enabled:true,confirm:'原站已停止交易'},'admin-test'))).status,200);
+ remote={...remote,active:true,revision:4};
+ assert.equal((await f(request('/control/pull',{},'admin-test'))).status,409);
+ assert.equal((await f(request('/replication/export'))).status,403);
+ let response=await f(new Request('https://backup.example/replication/export',{headers:{'x-replication-key':'replica-secret'}}));
+ let data=await response.json();assert.equal(data.active,true);assert.equal(data.source,'supabase');assert.equal(data.ledger.month,state.month);
+ assert.equal(m.getRow().sourceRevision,3);
 });
