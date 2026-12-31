@@ -27,8 +27,10 @@ export async function handle(req,env,store,{internal=false,now=Date.now()}={}){
     if(path==='/internal/sync'){
       E.fail(internal,'禁止外部同步');
       if(now>=E.cutoff(s.month))E.tick(s,now);
-      if(d.snapshot){try{let v=E.decodeSnapshot(d.snapshot);if(E.applySnapshot(s,v,now))E.quote(s,now);}catch(e){s.sourceError=e.message;}}
-      else s.sourceError=String(d.error||'資料同步失敗').slice(0,250);
+      let feeds=Array.isArray(d.feeds)?d.feeds:[{region:d.region||'AP',snapshot:d.snapshot,error:d.error}];
+      let changed=false;
+      for(let feed of feeds){let region=E.regionCode(feed.region);if(feed.snapshot){try{let v=E.decodeSnapshot(feed.snapshot,region);if(E.applySnapshot(s,v,now))changed=true;}catch(e){E.setRegionError(s,region,e.message);}}else E.setRegionError(s,region,feed.error);}
+      if(changed)E.quote(s,now);
       E.tick(s,now);return {ok:true};
     }
     if(path==='/api/register'){u=E.addAccount(s,d.name,codeHash,now);s.accounts[u].sessions.push({hash:tokenHash,exp:now+30*86400000});return {u,code};}
@@ -38,7 +40,7 @@ export async function handle(req,env,store,{internal=false,now=Date.now()}={}){
     E.fail(u,'請先登入');
     let filled,amended;let isTrade=['/api/order','/api/short','/api/cover','/api/amend','/api/finance-buy'].includes(path),orderId=isTrade?String(s.seq+1):null,tradeStart=s.trades.length;
     switch(path){
-      case'/api/propose':E.propose(s,u,String(d.name),now);break;
+      case'/api/propose':E.propose(s,u,String(d.name),now,d.region||'AP');break;
       case'/api/bid':E.bid(s,u,d,now);break;
       case'/api/order':filled=E.order(s,u,d,now);break;
       case'/api/amend':amended=E.amendOrder(s,u,d,now);orderId=amended.orderId;filled=amended.filled;break;
@@ -71,3 +73,8 @@ export async function getSnapshot(url){let r=await fetch(url+'?stock='+Date.now(
 
 
 
+
+export async function getRegionalSnapshots(env){
+ const feeds=[['AP',env.SNAPSHOT_URL],['NA',env.SNAPSHOT_NA_URL||'https://github.com/dr7125gon/hearthstone-ladder/releases/download/exchange-snapshot-us/latest.json'],['EU',env.SNAPSHOT_EU_URL||'https://github.com/dr7125gon/hearthstone-ladder/releases/download/exchange-snapshot-eu/latest.json']];
+ return Promise.all(feeds.map(async ([region,url])=>{try{return {region,snapshot:await getSnapshot(url)};}catch(e){return {region,error:e.message};}}));
+}
