@@ -321,3 +321,48 @@ test('overdue finance sells only a portion against actual bids before insolvency
  assert.ok(s.trades.length>n);assert.ok((s.users[b].hold[k]||0)<10);assert.ok((s.users[b].hold[k]||0)>0);
  assert.equal(s.users[b].bankrupt,false);assert.ok((s.users[b].financeLoans[k]?.principal||0)<loan);E.assertState(s);
 });
+
+test('wealth milestones exclude credit and rescue funds, titles require unlock and survive season rollover',()=>{
+ let {s,a,b,names}=setup();E.tick(s,t);
+ assert.throws(()=>E.selectTitle(s,a,'wealth:2000000',t));
+ E.borrowCredit(s,a,500000,t);E.syncAchievements(s,t);assert.equal(E.view(s,a,t).achievements.find(x=>x.id==='wealth:2000000').unlocked,false);
+ E.repayBank(s,a,{kind:'credit',amount:500000},t);
+ s.mm-=1000000;s.users[a].cash+=1000000;
+ E.syncAchievements(s,t);E.selectTitle(s,a,'wealth:2000000',t);
+ assert.equal(E.view(s,b,t).users.find(x=>x.id===a).title,'百萬富翁');
+ let c=E.cutoff(s.month);E.applySnapshot(s,{end:c-300000,season:158,names},c-300000);E.tick(s,c);
+ assert.equal(E.view(s,a,c).achievements.find(x=>x.id==='wealth:2000000').unlocked,true);
+ assert.equal(E.view(s,a,c).activeTitle,'wealth:2000000');E.selectTitle(s,a,'',c);assert.equal(E.view(s,a,c).activeTitle,null);E.assertState(s);
+});
+test('stock fan titles count actual realized long profits only, are private except equipped title, and processing is idempotent',()=>{
+ let {s,a,b,k,end}=listing();s.orders=[];
+ E.order(s,a,{k,side:'sell',type:'limit',q:100,price:1200},end);
+ assert.equal(E.view(s,a,end).achievements.find(x=>x.id==='fan:P100').unlocked,false);
+ E.order(s,b,{k,side:'buy',type:'market',q:100},end);E.syncAchievements(s,end);
+ let r=E.view(s,a,end).achievements.find(x=>x.id==='fan:P100');assert.equal(r.progress,110000);assert.equal(r.unlocked,true);
+ E.syncAchievements(s,end);assert.equal(E.view(s,a,end).achievements.find(x=>x.id==='fan:P100').progress,110000);
+ assert.equal(E.view(s,b,end).achievements.find(x=>x.id==='fan:P100').unlocked,false);
+ E.selectTitle(s,a,'fan:P100',end);assert.equal(E.view(s,b,end).users.find(x=>x.id===a).title,'P100的粉絲');E.assertState(s);
+});
+test('stock anti title counts close profit rather than opening proceeds and remains locked for fan',()=>{
+ let {s,a,b,k,end}=listing();s.orders=[];
+ E.order(s,a,{k,side:'buy',type:'limit',q:100,price:1500},end);E.short(s,b,{k,q:100},end);E.syncAchievements(s,end);
+ assert.equal(E.view(s,b,end).achievements.find(x=>x.id==='anti:P100').unlocked,false);
+ E.order(s,a,{k,side:'sell',type:'limit',q:100,price:100},end);E.cover(s,b,k,100,end);E.syncAchievements(s,end);
+ assert.equal(E.view(s,b,end).achievements.find(x=>x.id==='anti:P100').progress,140000);
+ assert.equal(E.view(s,b,end).achievements.find(x=>x.id==='anti:P100').unlocked,true);
+ assert.equal(E.view(s,b,end).achievements.find(x=>x.id==='fan:P100').unlocked,false);E.assertState(s);
+});
+test('bankruptcy achievement tracks lifetime count after revival',()=>{
+ let {s,a}=setup();E.borrowCredit(s,a,500000,t);s.mm+=s.users[a].cash;s.users[a].cash=0;
+ E.bankRisk(s,t);E.bankRisk(s,t+E.MARGIN_GRACE);E.revive(s,a,t+E.MARGIN_GRACE);E.syncAchievements(s,t+E.MARGIN_GRACE);
+ assert.equal(E.view(s,a,t).achievements.find(x=>x.id==='bankrupt:1').unlocked,true);
+ assert.equal(E.view(s,a,t).achievements.find(x=>x.id==='wealth:2000000').unlocked,false);E.assertState(s);
+});
+test('new monthly settlement stock profits count toward titles, and history rollover does not repeat',()=>{
+ let {s,a,b,names}=setup();let i=E.propose(s,a,'P1',t);E.bid(s,a,{id:i.id,price:3000,q:100},t);let end=t+1800000;
+ E.applySnapshot(s,{end,season:158,names},end);E.tick(s,end);
+ let c=E.cutoff(s.month);E.applySnapshot(s,{end:c-300000,season:158,names},c-300000);E.tick(s,c);
+ let row=E.view(s,a,c).achievements.find(x=>x.id==='fan:P1');assert.equal(row.progress,150000);assert.equal(row.unlocked,true);
+ E.tick(s,c+1);assert.equal(E.view(s,a,c+1).achievements.find(x=>x.id==='fan:P1').progress,150000);E.assertState(s);
+});
