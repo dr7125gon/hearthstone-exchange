@@ -1948,6 +1948,32 @@ async function getRegionalSnapshots(env) {
   }));
 }
 
+// src/replication.js
+var sameSecret = (a, b) => {
+  if (!a || !b || a.length !== b.length) return false;
+  let z = 0;
+  for (let i = 0; i < a.length; i++) z |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return z === 0;
+};
+function validateReplica(s, source) {
+  if (!s || s.format !== 1 || s.source !== source || !Number.isSafeInteger(s.revision) || s.revision < 0 || typeof s.active !== "boolean" || !Number.isFinite(s.exportedAt)) throw Error("\u7121\u6548\u6216\u4F86\u6E90\u932F\u8AA4\u7684\u5099\u63F4\u8CC7\u6599");
+  const root = s.ledger;
+  if (!root || root.version !== 1 || !/^\d{4}-\d{2}$/.test(root.month) || !root.accounts || !root.users || !root.stocks || !Array.isArray(root.trades) || !Array.isArray(root.orders) || !Array.isArray(root.history)) throw Error("\u8CC7\u6599\u5EAB\u5E33\u672C\u683C\u5F0F\u932F\u8AA4");
+  for (const a of Object.values(root.accounts)) if (typeof a.hash !== "string" || !Array.isArray(a.sessions)) throw Error("\u5E33\u865F\u8CC7\u6599\u4E0D\u5B8C\u6574");
+  assertState(root);
+  return s;
+}
+async function pullReplica(url, key, source, { allowFrozen = false, fetcher = fetch } = {}) {
+  if (!url || !key) throw Error("\u672A\u8A2D\u5B9A\u540C\u6B65\u7DB2\u5740\u6216\u91D1\u9470");
+  const u = new URL(url);
+  if (u.protocol !== "https:" || u.username || u.password || u.hash) throw Error("\u540C\u6B65\u7DB2\u5740\u5FC5\u9808\u70BA HTTPS");
+  const r = await fetcher(u, { headers: { "x-replication-key": key, "cache-control": "no-cache" }, redirect: "error", signal: AbortSignal.timeout(25e3) });
+  if (!r.ok) throw Error("\u4F86\u6E90\u7AD9\u66AB\u6642\u7121\u6CD5\u532F\u51FA\uFF08HTTP " + r.status + "\uFF09");
+  const snapshot = validateReplica(await r.json(), source);
+  if (!snapshot.active && !allowFrozen) throw Error("\u4F86\u6E90\u7AD9\u5F85\u547D\uFF0C\u4E0D\u8986\u84CB\u672C\u5730\u5E33\u672C");
+  return snapshot;
+}
+
 // backup/edge.mjs
 var SNAPSHOT_URL = "https://dr7125gon.github.io/hearthstone-ladder/data/latest.json";
 var SNAPSHOT_NA_URL = "https://github.com/dr7125gon/hearthstone-ladder/releases/download/exchange-snapshot-us/latest.json";
@@ -1994,7 +2020,7 @@ function ledgerStore(rpc) {
     }
   };
 }
-function createBackupHandler(env, rpc, feeds = getRegionalSnapshots) {
+function createBackupHandler(env, rpc, feeds = getRegionalSnapshots, fetcher = fetch) {
   const store = ledgerStore(rpc);
   const origin = env.BACKUP_ALLOWED_ORIGIN || "https://dr7125gon.github.io";
   const adminKey = env.BACKUP_ADMIN_KEY;
@@ -2019,10 +2045,21 @@ function createBackupHandler(env, rpc, feeds = getRegionalSnapshots) {
     if (key) h.set("x-admin-key", key);
     return new Request("https://backup.internal" + path, { method, headers: h, ...body === void 0 ? {} : { body: typeof body === "string" ? body : JSON.stringify(body) } });
   };
+  const replicate = async (allowFrozen = false) => {
+    const row = await store.load();
+    if (row.enabled || row.mode === "isolated") return json2({ error: "\u4EA4\u6613\u4E2D\u6216\u7368\u7ACB\u8CFD\u5B63\u4E0D\u53EF\u8986\u84CB" }, 409);
+    const remote = await pullReplica(env.REPLICATION_PEER_URL, env.REPLICATION_KEY, "cloudflare", { allowFrozen, fetcher });
+    if (remote.revision <= (row.sourceRevision ?? -1)) return json2({ ok: true, unchanged: true, lastSync: row.lastSyncAt });
+    const ok = await rpc("backup_exchange_replicate", { expected_revision: row.revision, new_ledger: JSON.stringify(remote.ledger), remote_revision: remote.revision, exported_at: new Date(remote.exportedAt).toISOString() });
+    return json2({ ok, sourceRevision: remote.revision }, ok ? 200 : 409);
+  };
   const sync = async (req, force) => {
     const now = Date.now(), row = await store.load();
-    if (!row?.enabled) return json2({ ok: true, standby: true });
     const minute = new Date(now).getUTCMinutes();
+    if (!row?.enabled) {
+      if ((force || minute % 5 === 2) && env.REPLICATION_PEER_URL && env.REPLICATION_KEY && row?.mode !== "isolated") return replicate();
+      return json2({ ok: true, standby: true });
+    }
     const data = { feeds: force || minute % 5 === 1 ? await feeds(feedEnv) : [] };
     return handle(coreReq("/internal/sync", "POST", data, req), feedEnv, store, { internal: true, now });
   };
@@ -2035,7 +2072,13 @@ function createBackupHandler(env, rpc, feeds = getRegionalSnapshots) {
     const admin2 = same(req.headers.get("x-admin-key"), adminKey);
     if (path === "/health" && req.method === "GET") {
       const r = await store.load();
-      return json2({ ok: true, enabled: !!r?.enabled, mode: r?.mode || "standby", hasLedger: !!r?.ledger, updatedAt: r?.updatedAt || null });
+      return json2({ ok: true, enabled: !!r?.enabled, mode: r?.mode || "standby", hasLedger: !!r?.ledger, updatedAt: r?.updatedAt || null, lastSync: r?.lastSyncAt || null, sourceRevision: r?.sourceRevision ?? null, configured: !!(env.REPLICATION_KEY && env.REPLICATION_PEER_URL) });
+    }
+    if (path === "/replication/export" && req.method === "GET") {
+      if (!sameSecret(req.headers.get("x-replication-key"), env.REPLICATION_KEY)) return json2({ error: "Unauthorized" }, 403);
+      const row2 = await store.load();
+      if (!row2.ledger || row2.mode === "isolated") return json2({ error: "\u6C92\u6709\u53EF\u79FB\u8F49\u7684\u5E33\u672C" }, 404);
+      return json2({ format: 1, source: "supabase", revision: row2.revision, active: row2.enabled, exportedAt: Date.now(), ledger: JSON.parse(row2.ledger) });
     }
     if (path === "/internal/tick" && req.method === "POST") {
       if (!same(req.headers.get("x-backup-cron-key"), env.BACKUP_CRON_KEY)) return json2({ error: "Unauthorized" }, 403);
@@ -2050,6 +2093,7 @@ function createBackupHandler(env, rpc, feeds = getRegionalSnapshots) {
       }
       if (req.method !== "POST") return json2({ error: "Method not allowed" }, 405);
       const d = await req.json();
+      if (path === "/control/pull") return replicate(d.confirm === "\u4F86\u6E90\u5DF2\u51CD\u7D50");
       if (path === "/control/seed") {
         if (row2.ledger || row2.enabled) return json2({ error: "\u5DF2\u6709\u5E33\u672C\uFF0C\u4E0D\u5141\u8A31\u8986\u84CB" }, 409);
         let state;
@@ -2073,6 +2117,18 @@ function createBackupHandler(env, rpc, feeds = getRegionalSnapshots) {
         if (!row2.ledger) return json2({ error: "\u5C1A\u672A\u532F\u5165\u5E33\u672C" }, 409);
         if (typeof d.enabled !== "boolean") return json2({ error: "\u7121\u6548\u5207\u63DB" }, 400);
         if (d.enabled && row2.mode === "migrated" && d.confirm !== "\u539F\u7AD9\u5DF2\u505C\u6B62\u4EA4\u6613") return json2({ error: "\u9700\u518D\u6B21\u78BA\u8A8D\u539F\u7AD9\u505C\u7528" }, 400);
+        if (d.enabled && row2.mode === "migrated" && env.REPLICATION_PEER_URL) {
+          const statusURL = new URL(env.REPLICATION_PEER_URL);
+          statusURL.pathname = statusURL.pathname.replace(/\/export$/, "/status");
+          try {
+            const response = await fetcher(statusURL, { signal: AbortSignal.timeout(5e3), redirect: "error" });
+            if (!response.ok) throw Error("\u4F86\u6E90\u72C0\u614B\u7121\u6CD5\u78BA\u8A8D");
+            const status = await response.json();
+            if (status.role !== "standby") return json2({ error: "\u539F\u4EA4\u6613\u6240\u4ECD\u958B\u653E\uFF0C\u5148\u8A2D\u5B9A REPLICATION_ROLE=standby" }, 409);
+          } catch (e) {
+            if (d.emergencyConfirm !== "\u6211\u5DF2\u5728\u5916\u90E8\u505C\u7528\u539F\u7AD9\u4E14\u63A5\u53D7\u6700\u5F8C\u5099\u4EFD\u5F8C\u8CC7\u6599\u53EF\u80FD\u907A\u5931") return json2({ error: "\u539F\u7AD9\u72C0\u614B\u7121\u6CD5\u78BA\u8A8D\uFF0C\u9700\u5148\u505C\u7528\u539F\u7AD9\u4E26\u5B8C\u6210\u7DCA\u6025\u78BA\u8A8D" }, 409);
+          }
+        }
         const ok = await rpc("backup_exchange_enable", { expected_revision: row2.revision, new_enabled: d.enabled });
         return json2({ ok, enabled: d.enabled }, ok ? 200 : 409);
       }
@@ -2100,6 +2156,7 @@ function createBackupHandler(env, rpc, feeds = getRegionalSnapshots) {
     if (path === "/api/state" && result.ok) {
       payload.backupMode = row.mode;
       payload.backupEnabled = row.enabled;
+      payload.backupLastSync = row.lastSyncAt || null;
       if (!row.enabled) payload.paused = true;
     }
     return json2(payload, result.status);
