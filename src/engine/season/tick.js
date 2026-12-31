@@ -1,6 +1,5 @@
-import {upgradeQuoteSettings,QUOTE_STEP,quote,ensureBackstop} from "../features/maker.js";
-import {migrateTradePnl,migrateBank,isolateTestRecords,purgeTestRecords,listTestRegionalTop100} from "./legacy.js";
 import {accrueBank} from "../state/loans.js";
+import {purgeTestRecords,listTestRegionalTop100} from "./testPolicy.js";
 import {syncAchievements} from "../features/achievements.js";
 import {cancel} from "../state/orderbook.js";
 import {marketOpen,seasonEnd,month} from "../core/time.js";
@@ -11,11 +10,12 @@ import {newSeason} from "./rollover.js";
 import {recordDaily} from "../features/daily.js";
 import {regionFresh} from "../state/regions.js";
 import {ipoClose} from "../features/ipo.js";
+import {QUOTE_STEP,quote,ensureBackstop} from "../features/maker.js";
 import {runConditions} from "../features/conditions.js";
 import {risk,bankRisk} from "../features/risk.js";
 
 export function tick(s,t,{force=false}={}){
- upgradeQuoteSettings(s);migrateTradePnl(s);migrateBank(s,t);accrueBank(s,t);isolateTestRecords(s,t);purgeTestRecords(s,t);syncAchievements(s,t);
+ accrueBank(s,t);purgeTestRecords(s,t);syncAchievements(s,t);
  if(s.staggered){
   cancel(s,o=>!marketOpen(s,stockRegion(s.stocks[o.k]),t));
   for(let a of s.ipos.filter(a=>['open','pending'].includes(a.status)&&!marketOpen(s,stockRegion(a),t))){a.status='cancelled';a.bids=[];if(a.k&&s.stocks[a.k]?.status==='ipo')s.stocks[a.k].status='cancelled';}

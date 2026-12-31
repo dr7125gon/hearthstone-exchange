@@ -6,21 +6,6 @@ import {get} from "../state/ledger.js";
 import {ref,mark} from "../market/pricing.js";
 import {route} from "../market/matching.js";
 
-// Upgrade old defaults without undoing other admin-selected values.
-export function upgradeQuoteSettings(s){
- if(s.backstopVersion!==1){s.backstopVersion=1;s.lastQuote=0;}
- if(s.quotePolicyVersion!==1){
-  if(s.settings.spread===.02)s.settings.spread=.018;
-  if(s.settings.lot===50)s.settings.lot=70;
-  s.settings.levelSpacing??=.02;s.quotePolicyVersion=1;s.lastQuote=0;
- }
- if(s.activeMakerVersion!==1){
-  if(s.settings.spread===.018)s.settings.spread=.012;
-  if(s.settings.lot===70)s.settings.lot=120;
-  if(s.settings.levelSpacing===.02)s.settings.levelSpacing=.014;
-  s.activeMakerVersion=1;s.lastQuote=0;
- }
-}
 export const BACKSTOP_LOT=20,BACKSTOP_BID=.80,BACKSTOP_ASK=1.20,QUOTE_STEP=60000;
 export function makerStocks(s,t,only=null){
  if(s.paused||s.settled||t>=seasonEnd(s) )return [];
@@ -58,7 +43,7 @@ export function ensureBackstop(s,t,only=null){
  }
 }
 export function quote(s,t,only=null){
- upgradeQuoteSettings(s);cancel(s,o=>o.u==='mm'&&(!only||only.includes(o.k)));
+ cancel(s,o=>o.u==='mm'&&(!only||only.includes(o.k)));
  if(s.paused||s.settled||t>=seasonEnd(s) )return;
  let stocks=makerStocks(s,t,only);
  ensureBackstop(s,t,only);

@@ -390,6 +390,7 @@ test('late deployment cleans test records but preserves formal balances and comp
  s.history=[{month:'2026-12',results:[{u:a,cash:9000000,bankruptcies:8}],tradeLog:[],rates:{}},{month:'2027-01',results:[{u:a,cash:3000000,score:3000000,bankruptcies:2}],tradeLog:[],rates:{}}];
  s.accounts[a].bankruptcies=11;s.accounts[a].achievementBook={peak:9000000,stocks:{}};s.accounts[a].activeTitle='wealth:5000000';
  s.mm-=100000;s.users[a].cash+=100000;s.users[a].bankruptcies=1;let issued=s.issued;
+ delete s.testIsolationVersion;E.migrateExchange(s,ft);
  E.tick(s,ft);assert.equal(s.history.length,1);assert.equal(s.history[0].month,'2027-01');assert.equal(s.users[a].cash,1100000);assert.equal(s.issued,issued);
  assert.equal(s.accounts[a].bankruptcies,3);assert.equal(s.accounts[a].achievementBook.peak,3000000);assert.equal(s.accounts[a].activeTitle,null);E.assertState(s);
 });

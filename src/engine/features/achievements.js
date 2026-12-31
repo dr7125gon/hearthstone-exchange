@@ -20,7 +20,7 @@ export function achievementTrade(s,v,stockNames,season){
  if(Number.isFinite(v.sellerPnl)&&v.kind!=='short'&&v.kind!=='short/cover')stockAchievementResult(s,v.seller,name,'fan',v.sellerPnl,season,v.t);
  if(Number.isFinite(v.buyerPnl)&&!v.buyerPnlEstimated&&(v.kind==='cover'||v.kind==='short/cover'))stockAchievementResult(s,v.buyer,name,'anti',v.buyerPnl,season,v.t);
 }
-export function syncAchievements(s,t){
+export function restoreAchievements(s){
  if(s.achievementVersion!==1){
   s.achievementVersion=1;s.achievementNames=[];s.achievementCursor=0;
   for(let h of s.history){
@@ -30,6 +30,8 @@ export function syncAchievements(s,t){
    for(let r of h.results||[]){if(s.accounts[r.u]){let a=achievementBook(s.accounts[r.u]);a.peak=Math.max(a.peak,r.score??r.cash??0);}}
   }
  }
+}
+export function syncAchievements(s,t){
  for(let x of values(s.stocks))if(['live','delisted','settled'].includes(x.status))rememberAchievementName(s,x.name);
  if(s.achievementCursor!==s.trades.length){
   let names=Object.fromEntries(values(s.stocks).map(x=>[x.id,x.name]));

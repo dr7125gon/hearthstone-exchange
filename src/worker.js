@@ -1,4 +1,4 @@
-import {fresh,assertState} from './engine.js';
+import {migrateExchange,fresh,assertState} from './engine.js';
 import {handle,getRegionalSnapshots} from './api.js';
 import {sameSecret,primaryRole,pullReplica} from './replication.js';
 const json=(data,status=200)=>Response.json(data,{status,headers:{'cache-control':'no-store'}});
@@ -33,7 +33,7 @@ export class Exchange {
  load(){
   if(!this.ledger){
    const rows=this.sql.exec('SELECT n, body FROM state_chunks ORDER BY n').toArray();
-   this.ledger={state:rows.length?JSON.parse(rows.map(r=>r.body).join('')):fresh(),chunks:new Map(rows.map(r=>[r.n,r.body]))};
+   this.ledger={state:rows.length?migrateExchange(JSON.parse(rows.map(r=>r.body).join(''))):fresh(),chunks:new Map(rows.map(r=>[r.n,r.body]))};
   }
   return this.ledger;
  }
@@ -68,7 +68,7 @@ export class Exchange {
    const previous=this.meta('replicaSourceRevision')??-1;
    if(remote.revision<previous)throw Error('拒絕舊版帳本');
    if(remote.revision===previous){if(allowFrozen&&!remote.active)this.setMeta('replicaReady',1);return {ok:true,unchanged:true,revision:remote.revision,lastSync:this.meta('replicaLastSync')};}
-   this.transact(root=>{for(const k of Object.keys(root))delete root[k];Object.assign(root,remote.ledger);},remote);
+   this.transact(root=>{for(const k of Object.keys(root))delete root[k];Object.assign(root,migrateExchange(remote.ledger));},remote);
    return {ok:true,revision:remote.revision,lastSync:this.meta('replicaLastSync')};
   }finally{this.replicationRunning=false;}
  }

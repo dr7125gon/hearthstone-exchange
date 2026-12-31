@@ -11,7 +11,7 @@ export {assets} from "./market/valuation.js";
 export {decodeSnapshot,dailyRankChange} from "./market/snapshot.js";
 export {order,amendOrder,revoke} from "./features/orders.js";
 export {propose,bid,ipoAuction} from "./features/ipo.js";
-export {upgradeQuoteSettings,ensureBackstop,quote} from "./features/maker.js";
+export {ensureBackstop,quote} from "./features/maker.js";
 export {short,margin,cover} from "./features/short.js";
 export {conditions,amendCondition,revokeCondition} from "./features/conditions.js";
 export {creditLimit,borrowCredit,repayBank,financeBuy} from "./features/lending.js";
@@ -21,7 +21,8 @@ export {recordDaily} from "./features/daily.js";
 export {applySnapshot} from "./market/snapshot.js";
 export {importSnapshot,closeSeason} from "./season/lifecycle.js";
 
-export {migrateBank,backfillTradePnl,migrateTradePnl,listTestRegionalTop100} from "./season/legacy.js";
+export {migrateExchange,upgradeQuoteSettings,migrateBank,backfillTradePnl,migrateTradePnl} from "./app/migrations.js";
+export {listTestRegionalTop100} from "./season/testPolicy.js";
 export {tick} from "./season/tick.js";
 export {prepareExchange,ledgerFor,exchangeMonths} from "./season/rollover.js";
 export {advanceExchange} from "./season/exchange.js";

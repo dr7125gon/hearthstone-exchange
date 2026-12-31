@@ -1,6 +1,6 @@
 import {fresh,credit,audit} from "../state/fresh.js";
 import {TEST_MONTH,REGIONS,TEST_PURGE_AT} from "../core/constants.js";
-import {isolateTestRecords,purgeTestRecords} from "./legacy.js";
+import {isolateTestRecords,purgeTestRecords} from "./testPolicy.js";
 import {month,seasonEnd,marketOpen,marketCutoff,regionMonth} from "../core/time.js";
 import {values} from "../core/util.js";
 
