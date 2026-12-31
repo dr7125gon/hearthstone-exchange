@@ -18,6 +18,7 @@ export async function handle(req,env,store,{internal=false,now=Date.now()}={}){
   const token=['/api/register','/api/login'].includes(path)?random(32):null;
   const tokenHash=token?await hash(token):null;
   const result=store.transact(s=>{
+    if(env.TEST_TOP100_FORCE_LIST==='true'&&s.month===E.TEST_MONTH&&now<E.cutoff(s.month))s.testTop100Enabled=true;
     if(path!=='/internal/sync')E.tick(s,now);
     let u=Object.keys(s.accounts).find(k=>s.accounts[k].sessions.some(a=>a.hash===session&&a.exp>now))||null;
     if(path==='/api/state'&&req.method==='GET')return E.view(s,u,now);
