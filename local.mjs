@@ -1,10 +1,10 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import {fresh,assertState,advanceExchange} from './src/engine.js';
+import {migrateExchange,fresh,assertState,advanceExchange} from './src/engine.js';
 import {handle,getRegionalSnapshots} from './src/api.js';
 const env={SNAPSHOT_NA_URL:process.env.SNAPSHOT_NA_URL,SNAPSHOT_EU_URL:process.env.SNAPSHOT_EU_URL,ADMIN_KEY:process.env.ADMIN_KEY||'',SNAPSHOT_URL:process.env.SNAPSHOT_URL||'https://dr7125gon.github.io/hearthstone-ladder/data/latest.json'};
-const filename=process.env.STATE_FILE||'local-state.json';let state=fs.existsSync(filename)?JSON.parse(fs.readFileSync(filename)):fresh();
+const filename=process.env.STATE_FILE||'local-state.json';let state=fs.existsSync(filename)?migrateExchange(JSON.parse(fs.readFileSync(filename))):fresh();
 const store={read(fn){return fn(structuredClone(state))},transact(fn){let draft=structuredClone(state);let result=fn(draft);assertState(draft);if(JSON.stringify(draft)!==JSON.stringify(state)){fs.writeFileSync(filename+'.tmp',JSON.stringify(draft));fs.renameSync(filename+'.tmp',filename);state=draft}return result}};
 async function sync(){let data={feeds:await getRegionalSnapshots(env)};const res=await handle(new Request('http://localhost/internal/sync',{method:'POST',body:JSON.stringify(data)}),env,store,{internal:true});console.log('sync',await res.text());}
 const port=Number(process.env.PORT)||8787;

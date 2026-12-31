@@ -1,0 +1,53 @@
+import { sum, values, invariant as fail } from '../core/util.js';
+import { available, lockedShares, coverOrders, active, borrowReserved } from './orderbook.js';
+import { loans } from './loans.js';
+
+export function assertState(s) {
+  for (let old of Object.values(s.trailing || {})) assertState(old);
+  let total =
+    s.mm +
+    s.pool +
+    (s.bank || 0) +
+    sum(
+      values(s.users).map(
+        (a) => a.cash + sum(values(a.short).map((z) => z.collateral + z.proceeds)),
+      ),
+    );
+  fail(total === s.issued, '資金帳本不平衡 ' + total + ' / ' + s.issued);
+  fail(s.mm >= 0 && s.pool >= 0 && (s.bank || 0) >= 0 && available(s, 'mm') >= 0, '系統資金不足');
+  for (let [u, a] of Object.entries(s.users)) {
+    fail(a.cash >= 0 && available(s, u) >= 0, '玩家資金不足');
+    for (let l of loans(a))
+      fail(
+        Number.isSafeInteger(l.principal) &&
+          l.principal >= 0 &&
+          Number.isSafeInteger(l.interest) &&
+          l.interest >= 0,
+        '銀行貸款帳本不平衡',
+      );
+    for (let [k, q] of Object.entries(a.hold))
+      fail(q >= 0 && lockedShares(s, u, k) <= q, '玩家股票不足');
+    for (let [k, z] of Object.entries(a.short)) {
+      let os = coverOrders(s, u, k);
+      fail(
+        sum(os.map((o) => o.q)) <= z.q &&
+          sum(os.map((o) => o.c)) <= z.collateral &&
+          sum(os.map((o) => o.p)) <= z.proceeds,
+        '回補鎖定額不平衡',
+      );
+    }
+    for (let o of active(s).filter((o) => o.u === u && o.kind === 'cover'))
+      fail(!!a.short[o.k], '回補委託無空單');
+  }
+  for (let x of values(s.stocks).filter((x) => ['live', 'ipo'].includes(x.status))) {
+    fail(
+      x.inventory >= 0 && lockedShares(s, 'mm', x.id) + borrowReserved(s, x.id) <= x.inventory,
+      '造市庫存不足',
+    );
+    fail(
+      x.inventory + sum(values(s.users).map((a) => a.hold[x.id] || 0)) === x.supply,
+      '股票帳本不平衡',
+    );
+    fail(x.loaned === sum(values(s.users).map((a) => a.short[x.id]?.q || 0)), '借券帳本不平衡');
+  }
+}
