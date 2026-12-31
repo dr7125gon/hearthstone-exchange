@@ -48,6 +48,7 @@ export async function handle(req, env, store, { internal = false, now = Date.now
     if (route.auth === 'admin') fail(isAdmin(req, env), '需要管理員授權');
     const d = await body(req, internal);
     const session = ['optional', 'player'].includes(route.auth) ? await sessionHash(req) : null;
+    if (route.auth === 'player') fail(session, '請先登入');
     const secrets = await route.prepare?.(d);
     const run = (root) =>
       dispatch(route, root, { session, d, now, query: url.searchParams, secrets });

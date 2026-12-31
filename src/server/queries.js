@@ -27,10 +27,12 @@ export function trades({ root, query }) {
     const row = list[i];
     if (stock && row.k !== stock) continue;
     if (player && row.buyer !== player && row.seller !== player) continue;
-    if (!filtered || total++ >= offset) {
-      if (page.length < 100) page.push(E.publicTrade(row));
-      if (!filtered && page.length === 100) break;
+    if (filtered) {
+      total++;
+      if (total <= offset) continue;
     }
+    if (page.length < 100) page.push(E.publicTrade(row));
+    if (!filtered && page.length === 100) break;
   }
   const names = archive
     ? archive.stockNames || {}

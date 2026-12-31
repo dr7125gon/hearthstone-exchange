@@ -10,7 +10,10 @@ const safeEqual = (a, b) => {
   for (let i = 0; i < a.length; i++) z |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return z === 0;
 };
-export const sessionHash = (req) => hash(cookie(req));
+export function sessionHash(req) {
+  const token = cookie(req);
+  return token ? hash(token) : null;
+}
 export const isAdmin = (req, env) =>
   !!env.ADMIN_KEY && safeEqual(req.headers.get('x-admin-key'), env.ADMIN_KEY);
 export function identify(root, session, now) {
