@@ -1,3 +1,5 @@
+import { REGIONS } from '../core/constants.js';
+import { copyRecord } from '../core/copy.js';
 import { RuleError } from '../core/util.js';
 import { accrueBank } from '../state/loans.js';
 import { purgeTestRecords, listTestRegionalTop100 } from './testPolicy.js';
@@ -33,7 +35,10 @@ export function tick(s, t, { force = false } = {}) {
   purgeTestRecords(s, t);
   syncAchievements(s, t);
   if (s.staggered) {
-    cancel(s, (o) => !marketOpen(s, stockRegion(s.stocks[o.k]), t));
+    // Avoid allocating a replacement book for open regions. Market state
+    // is fixed until this synchronous clock phase completes.
+    const closed = new Set(REGIONS.filter((r) => !marketOpen(s, r, t)));
+    if (closed.size) cancel(s, (o) => closed.has(stockRegion(s.stocks[o.k])));
     for (let a of s.ipos.filter(
       (a) => ['open', 'pending'].includes(a.status) && !marketOpen(s, stockRegion(a), t),
     )) {
@@ -53,7 +58,7 @@ export function tick(s, t, { force = false } = {}) {
         // entries or candidate lists. Keep the rollback draft limited to mutable data.
         const { trades, audit, history, candidates, trailing, ...mutable } = s;
         const closing = {
-          ...structuredClone(mutable),
+          ...copyRecord(mutable),
           trades,
           audit: audit.slice(),
           history: history.slice(),
@@ -87,7 +92,8 @@ export function tick(s, t, { force = false } = {}) {
   ))
     ipoClose(s, a, t);
   if (!s.paused) {
-    cancel(s, (o) => o.u === 'mm' && !regionFresh(s, stockRegion(s.stocks[o.k]), t));
+    const stale = new Set(REGIONS.filter((r) => !regionFresh(s, r, t)));
+    if (stale.size) cancel(s, (o) => o.u === 'mm' && stale.has(stockRegion(s.stocks[o.k])));
     if (t - s.lastQuote >= QUOTE_STEP) quote(s, t);
     runMarketChecks(s, t);
   }

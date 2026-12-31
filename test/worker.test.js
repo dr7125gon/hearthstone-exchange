@@ -678,3 +678,103 @@ test('ordinary commands reuse the session index until a session row changes', ()
   assert.equal(store.sessionUser('b', 1), u);
   assert.equal(new Exchange(ctx, {}).store.sessionUser('b', 1), u);
 });
+
+test('a single balance transfer shares untouched branches and only projects affected users', () => {
+  const { ex, ctx, stats } = sqliteFixture(),
+    store = ex.store;
+  const [a, b, c] = store.transact((s) =>
+    ['alice', 'bobby', 'carol'].map((name) => E.addAccount(s, name, 'hash', Date.now())),
+  );
+  const before = store.load().state,
+    count = stats.write;
+  store.command((s) => E.transfer(s, a, b, 20));
+  const next = store.load().state;
+  assert.equal(stats.write - count, 3);
+  for (const field of ['accounts', 'audit', 'history', 'trades', 'orders', 'stocks', 'candidates'])
+    assert.equal(next[field], before[field]);
+  assert.equal(next.users[c], before.users[c]);
+  assert.equal(next.users[a].hold, before.users[a].hold);
+  assert.equal(next.users[a].cash, before.users[a].cash - 20);
+  assert.deepEqual(new Exchange(ctx, {}).store.snapshot(), next);
+});
+
+test('dirty rows handle deleted fields, session expiry, nested audit edits and grouped observations', () => {
+  const { ex, ctx } = sqliteFixture(),
+    store = ex.store;
+  const t = Date.now();
+  const uid = store.command((s) => {
+    const id = E.addAccount(s, 'alice', 'hash', t);
+    E.addAccount(s, 'bobby', 'hash', t);
+    s.accounts[id].sessions.push({ hash: 'old', exp: t + 1 });
+    s.extraFlag = 1;
+    return id;
+  });
+  const previous = store.load().state;
+  store.command((s) => {
+    delete s.extraFlag;
+    s.accounts[uid].sessions = [];
+    s.audit[0].details.changed = true;
+    E.audit(s, 'added', {}, t + 1);
+    s.users[uid].daily.lastTime = t + 3;
+    s.sameNameTracks = [];
+  });
+  assert.equal(previous.audit[0].details.changed, undefined);
+  assert.equal(previous.accounts[uid].sessions.length, 1);
+  assert.deepEqual(new Exchange(ctx, {}).store.snapshot(), store.snapshot());
+  store.command((s) => {
+    delete s.sameNameTracks;
+  });
+  assert.deepEqual(new Exchange(ctx, {}).store.snapshot(), store.snapshot());
+});
+
+test('a frozen book can be filled, reduced, replaced and cancelled without leaking failed commands', () => {
+  const { ex, ctx } = sqliteFixture(),
+    store = ex.store;
+  const t = Date.parse('2027-03-05T12:00:00+08:00'),
+    s = fresh(t);
+  E.prepareExchange(s, t);
+  const a = E.addAccount(s, 'alice', 'hash', t);
+  const b = E.addAccount(s, 'bobby', 'hash', t);
+  const k = 'stock';
+  s.stocks[k] = {
+    id: k,
+    name: 'Alice',
+    rank: 1,
+    status: 'live',
+    inventory: 100,
+    initialInventory: 100,
+    supply: 100,
+    loaned: 0,
+    volume: 0,
+    anchor: 1,
+    last: 10,
+  };
+  s.orders = [{ id: E.id(s), k, u: 'mm', price: 10, side: 'sell', q: 10, t }];
+  store.replace({ ledger: s, revision: 1, exportedAt: t, active: false });
+  const initial = store.load().state;
+  const buy = (r) => E.order(r, a, { k, side: 'buy', type: 'market', q: 3 }, t);
+  assert.throws(
+    () =>
+      store.command((r) => {
+        buy(r);
+        throw Error('rollback');
+      }),
+    /rollback/,
+  );
+  assert.equal(store.load().state, initial);
+  store.command(buy);
+  assert.equal(initial.orders[0].q, 10);
+  assert.equal(store.load().state.orders[0].q, 7);
+  const { orderId } = store.command((r) =>
+    E.orderResult(r, b, { k, side: 'buy', type: 'limit', q: 5, price: 1 }, t),
+  );
+  store.command((r) =>
+    E.amendOrder(r, b, { id: orderId, q: 4, oldQ: 5, price: 1, oldPrice: 1 }, t),
+  );
+  const changed = store.command((r) =>
+    E.amendOrder(r, b, { id: orderId, q: 4, oldQ: 4, price: 2, oldPrice: 1 }, t),
+  );
+  assert.deepEqual(wire(new Exchange(ctx, {}).store.snapshot()), wire(store.snapshot()));
+  store.command((r) => E.revoke(r, b, changed.orderId));
+  assert.deepEqual(wire(new Exchange(ctx, {}).store.snapshot()), wire(store.snapshot()));
+});

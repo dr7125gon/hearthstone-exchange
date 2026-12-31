@@ -69,7 +69,7 @@ export async function handle(req, env, store, { internal = false, now = Date.now
     const result = await (req.method === 'GET' && store.read
       ? store.read(run)
       : store.command
-        ? store.command(run, route.accountsOnly)
+        ? store.command(run, !!route.advance || internal)
         : store.transact(run));
     const headers = {};
     if (secrets?.token)

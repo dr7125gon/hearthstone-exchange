@@ -6,13 +6,12 @@ const byMonth = (root) => new Map(ledgers(root).map((s) => [s.month, s]));
 // Log records are immutable after commit. The normal case is an unchanged
 // prefix and a handful of appended entries. Purge and replica replacement may
 // also shorten or replace the prefix.
-// Only engine commands promise append-or-replace semantics. Track identity
+// Draft patches prove whether a log only grew at the end. Track identity
 // separately so the cache cannot retain previous drafts through a chain.
 const prefixes = new WeakMap();
-export function logDraft(old, appendOnly) {
-  const next = old.slice();
-  if (appendOnly) prefixes.set(next, { source: new WeakSet([old]), length: old.length });
-  return next;
+export function markAppended(old, next) {
+  if (next !== old && next.length >= old.length)
+    prefixes.set(next, { source: new WeakSet([old]), length: old.length });
 }
 export function frozenPrefix(list) {
   return prefixes.get(list)?.length ?? 0;
@@ -118,7 +117,7 @@ export class HistoryStore {
         this.sql.exec('DELETE FROM audit WHERE month=?', month);
         changed = true;
       }
-    root.history = root.history.map((entry, i) => {
+    const summaries = root.history.map((entry, i) => {
       const month = entry.month,
         priorEntry = prior.get(month);
       if (kept.has(month)) throw Error('Duplicate settlement month');
@@ -163,6 +162,7 @@ export class HistoryStore {
       }
       return summary;
     });
+    if (summaries.some((entry, i) => entry !== root.history[i])) root.history = summaries;
     for (const month of prior.keys())
       if (!kept.has(month)) {
         this.sql.exec('DELETE FROM settlement_results WHERE month=?', month);

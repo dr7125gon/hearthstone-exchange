@@ -1,3 +1,4 @@
+import { copyRecord } from '../core/copy.js';
 import { achievementBook } from '../features/achievements.js';
 import { prepareExchange, rememberSeasons } from './rollover.js';
 import { isTestMonth } from '../core/policy.js';
@@ -18,7 +19,7 @@ function mergePreviousAchievements(root, old) {
     for (let [key, z] of Object.entries(from.stocks)) {
       let d = to.stocks[key];
       if (!d) {
-        to.stocks[key] = structuredClone(z);
+        to.stocks[key] = copyRecord(z);
         continue;
       }
       d.best = Math.max(d.best || 0, z.best || 0);

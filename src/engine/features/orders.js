@@ -2,7 +2,7 @@ import { tradeDraft, commitTrade } from '../state/transaction.js';
 import { tradable, openingAllowed } from '../market/access.js';
 import { p, hold } from '../state/ledger.js';
 import { fail, int, id } from '../core/util.js';
-import { available, lockedShares, cancel } from '../state/orderbook.js';
+import { writableOrder, available, lockedShares, cancel } from '../state/orderbook.js';
 import { route, sliced } from '../market/matching.js';
 import { shortResult, coverResult } from './short.js';
 import { assertState } from '../state/invariants.js';
@@ -39,6 +39,7 @@ export function amendOrder(s, u, d, t) {
     price = int(d.price, 1, 1e8);
   if (price === o.price && q <= o.q) {
     if (q < o.q) {
+      o = writableOrder(s, o);
       Object.assign(o, sliced(o, o.q - q));
       o.amendedAt = t;
     }

@@ -1,6 +1,7 @@
+import { editLedger } from './draft.js';
 import { fresh, assertState, migrateExchange } from '../engine.js';
-import { createTables, loadRows, project, projectAccounts, writeChanges } from './rows.js';
-import { HistoryStore, frozenPrefix, logDraft } from './history.js';
+import { createTables, loadRows, project, writeChanges } from './rows.js';
+import { HistoryStore, frozenPrefix } from './history.js';
 
 // Compare JSON semantics, including array order, without depending on object
 // key order. A failed import leaves the pre-migration chunks authoritative.
@@ -29,40 +30,6 @@ function freeze(value) {
   return value;
 }
 
-// Share immutable log entries, but never their mutable arrays, across drafts.
-function draftOf({ trades, audit, history, trailing, candidates, regional, ...hot }, appendOnly) {
-  // Snapshots replace the candidate arrays, never edit individual candidates.
-  // Session arrays are replaced wholesale on login, logout and reset.
-  // Other engine commands may update account fields but never edit tokens.
-  const { accounts, ...rest } = hot;
-  const draft = {
-    ...structuredClone(rest),
-    accounts: appendOnly
-      ? Object.fromEntries(
-          Object.entries(accounts).map(([uid, { sessions, ...account }]) => [
-            uid,
-            { ...structuredClone(account), sessions },
-          ]),
-        )
-      : structuredClone(accounts),
-    candidates,
-    trades: logDraft(trades, appendOnly),
-    audit: logDraft(audit, appendOnly),
-    history: history.slice(),
-  };
-  if (regional)
-    draft.regional = Object.fromEntries(
-      Object.entries(regional).map(([region, { candidates, ...rest }]) => [
-        region,
-        { ...structuredClone(rest), candidates },
-      ]),
-    );
-  if (trailing)
-    draft.trailing = Object.fromEntries(
-      Object.entries(trailing).map(([m, s]) => [m, draftOf(s, appendOnly)]),
-    );
-  return draft;
-}
 export class LedgerStore {
   constructor(storage) {
     this.storage = storage;
@@ -98,7 +65,7 @@ export class LedgerStore {
       const state = loadRows(this.sql, marker.month);
       const archived = this.history.load(state);
       assertState(state);
-      this.current = { state: freeze(state), rows: project(state), archived, persisted: true };
+      this.current = { state: freeze(state), archived, persisted: true };
     } else {
       // Keep legacy chunks untouched as a pre-migration backup. The root marker
       // and all imported rows become visible in the same SQLite commit.
@@ -109,7 +76,7 @@ export class LedgerStore {
       } else
         this.current = {
           state: freeze(fresh()),
-          rows: new Map(),
+
           archived: new Set(),
           persisted: false,
         };
@@ -140,39 +107,30 @@ export class LedgerStore {
     }
     return current.sessions.get(hash)?.find((entry) => entry.exp > now)?.uid ?? null;
   }
-  // Login, logout and credential reset only edit accounts and append audit.
-  // Give them no mutable references to other tables.
-  command(fn, accountsOnly = false) {
-    return this.transact(fn, null, true, accountsOnly);
+  command(fn, trading = true) {
+    return this.transact(fn, null, trading);
   }
-  transact(fn, replica = null, appendOnly = false, accountsOnly = false) {
-    const current = this.load(),
-      state = accountsOnly
-        ? {
-            ...current.state,
-            accounts: structuredClone(current.state.accounts),
-            audit: logDraft(current.state.audit, true),
-          }
-        : draftOf(current.state, appendOnly);
-    const result = fn(state);
-    if (result?.then) throw Error('Ledger transactions must be synchronous');
-    this.commit(current, state, replica, false, accountsOnly);
+  transact(fn, replica = null, trading = false) {
+    const current = this.load();
+    const { state, result, keys } = editLedger(current.state, fn, trading);
+    if (state !== current.state || replica || !current.persisted)
+      this.commit(current, state, replica, false, keys);
     return result;
   }
   replace(replica) {
     const current = this.load();
     this.commit(current, migrateExchange(structuredClone(replica.ledger)), replica);
   }
-  commit(current, state, replica, importing = false, accountsOnly = false) {
+  commit(current, state, replica, importing = false, keys) {
     assertState(state);
-    const rows =
-      accountsOnly && current?.persisted
-        ? projectAccounts(state, current.rows)
-        : project(state, current?.rows);
+    const prior = current?.persisted ? current.state : null;
+    // Project both sides with the same identity filter, including deletions.
+    const before = prior ? project(prior, state, keys) : new Map();
+    const rows = project(state, prior, prior ? keys : null);
     const baseline = importing || replica ? { ...state, history: state.history } : null;
     const next = this.storage.transactionSync(() => {
       let sessions = current?.state.month === state.month ? current.sessions : undefined;
-      const hot = writeChanges(this.sql, current?.rows ?? new Map(), rows, (row) => {
+      const hot = writeChanges(this.sql, before, rows, (row) => {
         if (row.table === 'sessions' && row.key[0] === state.month) sessions = undefined;
       });
       const { changed, archived } = this.history.save(current, state, !!replica);
@@ -194,7 +152,7 @@ export class LedgerStore {
         this.setMeta('replicaSourceAt', replica.exportedAt);
         this.setMeta('replicaReady', replica.active ? 0 : 1);
       }
-      return { state: freeze(state), rows, archived, sessions, persisted: true };
+      return { state: freeze(state), archived, sessions, persisted: true };
     });
     this.current = next;
   }

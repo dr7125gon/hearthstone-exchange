@@ -1,3 +1,4 @@
+import { copyRecord } from '../core/copy.js';
 import { regionSource } from '../state/regions.js';
 import { fresh, credit, audit } from '../state/fresh.js';
 import { isTestMonth } from '../core/policy.js';
@@ -38,7 +39,7 @@ export function rollover(root, t) {
     if (!root.settled) {
       const old = { ...root };
       delete old.trailing;
-      old.accounts = structuredClone(root.accounts);
+      old.accounts = copyRecord(root.accounts);
       old.history = [];
       old.audit = root.audit.filter((e) => e.t >= Date.parse(oldMonth + '-01T00:00:00+08:00'));
       old.rolloverAuditLength = old.audit.length;
@@ -50,7 +51,7 @@ export function rollover(root, t) {
     Object.assign(next, {
       staggered: true,
       trailing,
-      accounts: structuredClone(root.accounts),
+      accounts: copyRecord(root.accounts),
       audit: [...root.audit],
       settings: { ...root.settings },
       achievementNames: [...root.achievementNames],

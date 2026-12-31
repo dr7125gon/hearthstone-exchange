@@ -10,6 +10,7 @@ import {
   proceeds,
 } from '../state/ledger.js';
 import {
+  writableOrder,
   reserve,
   available,
   lockedShares,
@@ -194,12 +195,12 @@ function match(s, o, t, market, ioc, opposite, index) {
     }
     if (!lo) continue;
     fillOrder(s, o.side === 'buy' ? o : a, o.side === 'sell' ? o : a, lo, a.price, t);
-    Object.assign(a, sliced(a, lo));
+    Object.assign(writableOrder(s, a), sliced(a, lo));
     Object.assign(o, sliced(o, lo));
     filled += lo;
     if (!o.q) break;
   }
-  if (filled || !index) s.orders = s.orders.filter((a) => a.q > 0);
+  if (filled) s.orders = s.orders.filter((a) => a.q > 0);
   if (!market && !ioc && o.q) {
     // Price improvement on short sales can consume extra margin. Only rest the affordable remainder.
     if (o.kind === 'short')

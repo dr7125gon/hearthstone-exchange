@@ -76,32 +76,59 @@ function add(rows, table, key, value) {
   rows.set(token, { table, key, data });
 }
 
-function accountRows(rows, { month, accounts }, previous) {
-  for (const [uid, { sessions, ...account }] of Object.entries(accounts)) {
-    add(rows, 'accounts', [month, uid], account);
-    sessions.forEach((session, i) => {
-      const key = [month, uid, i];
-      const token = JSON.stringify(['sessions', ...key]);
-      const saved = previous?.get(token);
-      if (saved && saved.session === session && Object.isFrozen(session)) rows.set(token, saved);
-      else {
-        add(rows, 'sessions', key, session);
-        rows.get(token).session = session;
-      }
-    });
+// A frozen record shared by both versions cannot have changed. Test
+// identity before destructuring or encoding it, including nested rows.
+function* differences(records, other, keys) {
+  if (records === other) return;
+  for (const key of keys ?? Object.keys(records))
+    if (Object.hasOwn(records, key) && records[key] !== other?.[key]) yield [key, records[key]];
+}
+function* listChanges(list, other) {
+  if (list === other) return;
+  const unchanged = new Set(other);
+  for (const item of list) if (!unchanged.has(item)) yield item;
+}
+const sameList = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+const rankFields = ['rank', 'missing', 'ambiguous', 'absent', 'region'];
+function ranksChanged(stocks, other, keys) {
+  if (stocks === other) return false;
+  if (!other) return true;
+  if (keys) {
+    for (const id of keys)
+      if (!stocks[id] || !other[id] || rankFields.some((k) => stocks[id][k] !== other[id][k]))
+        return true;
+    return false;
   }
+  if (Object.keys(stocks).length !== Object.keys(other).length) return true;
+  for (const [id, x] of differences(stocks, other))
+    if (!other[id] || rankFields.some((k) => x[k] !== other[id][k])) return true;
+  return false;
 }
-export function projectAccounts(root, previous) {
-  const rows = new Map(previous);
-  for (const [token, row] of previous)
-    if (row.key[0] === root.month && ['accounts', 'sessions'].includes(row.table))
-      rows.delete(token);
-  accountRows(rows, root);
-  return rows;
-}
-export function project(root, previous) {
+const sections = new Set([
+  'month',
+  'accounts',
+  'users',
+  'stocks',
+  'orders',
+  'conditions',
+  'ipos',
+  'regional',
+  'candidates',
+  'source',
+  'sourceError',
+  'sameNameTracks',
+  'rankBaseline',
+  'history',
+  'trades',
+  'audit',
+  'trailing',
+]);
+export function project(root, peer, changes) {
   const rows = new Map();
   for (const s of [root, ...Object.values(root.trailing || {})]) {
+    const other = peer?.month === s.month ? peer : peer?.trailing?.[s.month];
+    if (s === other) continue;
+    const keys = s === root ? changes : null;
     const {
       month,
       accounts,
@@ -116,72 +143,127 @@ export function project(root, previous) {
       sourceError,
       sameNameTracks,
       rankBaseline,
-      history,
-      trades,
-      audit,
-      trailing,
-      ...header
     } = s;
     const put = (table, key, value) => add(rows, table, [month, ...key], value);
-    put('seasons', [], header);
-    function market(region, { candidates, ...meta }) {
+    const header = Object.fromEntries(Object.entries(s).filter(([k]) => !sections.has(k)));
+    // A removed field must invalidate both the old and new projection.
+    if (
+      !other ||
+      Object.keys(header).some((k) => !Object.hasOwn(other, k) || header[k] !== other[k]) ||
+      Object.keys(other).some((k) => !sections.has(k) && !Object.hasOwn(s, k))
+    )
+      put('seasons', [], header);
+    function market(region, current, prior) {
+      if (current === prior) return;
+      const { candidates, ...meta } = current;
       put('markets', [region], meta);
-      const token = JSON.stringify(['candidates', month, region]);
-      const saved = previous?.get(token);
-      if (saved && saved.list === candidates && Object.isFrozen(candidates)) rows.set(token, saved);
-      else {
-        put('candidates', [region], { list: candidates });
-        rows.get(token).list = candidates;
-      }
+      if (candidates !== prior?.candidates) put('candidates', [region], { list: candidates });
     }
-    market('AP', { candidates, source, sourceError, sameNameTracks, rankBaseline });
-    for (const [region, m] of Object.entries(regional || {})) market(region, m);
-    accountRows(rows, s, previous);
+    if (
+      !other ||
+      source !== other.source ||
+      sourceError !== other.sourceError ||
+      sameNameTracks !== other.sameNameTracks ||
+      rankBaseline !== other.rankBaseline ||
+      candidates !== other.candidates
+    )
+      market('AP', { candidates, source, sourceError, sameNameTracks, rankBaseline }, other);
+    for (const [region, m] of differences(regional || {}, other?.regional))
+      market(region, m, other?.regional?.[region]);
+    for (const [uid, { sessions, ...account }] of differences(
+      accounts,
+      other?.accounts,
+      keys?.accounts,
+    )) {
+      const prior = other?.accounts[uid];
+      if (
+        !prior ||
+        Object.keys(account).some((k) => !Object.hasOwn(prior, k) || account[k] !== prior[k]) ||
+        Object.keys(prior).some((k) => k !== 'sessions' && !Object.hasOwn(account, k))
+      )
+        put('accounts', [uid], account);
+      if (sessions !== prior?.sessions)
+        sessions.forEach((session, i) => {
+          if (session !== prior?.sessions[i]) put('sessions', [uid, i], session);
+        });
+    }
     // A common five-minute observation updates every daily timestamp even
     // when equity is unchanged. Store those timestamps apart from user balances.
-    const times = {};
-    for (const [uid, user] of Object.entries(users)) {
-      const { hold, basis, short, creditLoan, financeLoans, ...profile } = user;
-      if (profile.daily) {
-        const { lastTime, ...daily } = profile.daily;
-        times[uid] = lastTime;
-        profile.daily = daily;
+    if (users !== other?.users) {
+      let timesChanged = !other;
+      for (const [uid, user] of differences(users, other?.users, keys?.users)) {
+        const prior = other?.users[uid];
+        const { hold, basis, short, creditLoan, financeLoans, ...profile } = user;
+        if (profile.daily) {
+          const { lastTime, ...daily } = profile.daily;
+          profile.daily = daily;
+        }
+        if (user.daily?.lastTime !== prior?.daily?.lastTime) timesChanged = true;
+        put('users', [uid], profile);
+        if (hold !== prior?.hold || basis !== prior?.basis)
+          for (const stock of new Set([...Object.keys(hold), ...Object.keys(basis || {})]))
+            if (hold[stock] !== prior?.hold[stock] || basis?.[stock] !== prior?.basis?.[stock])
+              put('positions', [uid, stock], { quantity: hold[stock], basis: basis?.[stock] });
+        for (const [stock, z] of differences(short, prior?.short))
+          put('short_positions', [uid, stock], z);
+        if (creditLoan && creditLoan !== prior?.creditLoan)
+          put('loans', [uid, 'credit', ''], creditLoan);
+        for (const [stock, l] of differences(financeLoans || {}, prior?.financeLoans))
+          put('loans', [uid, 'finance', stock], l);
       }
-      put('users', [uid], profile);
-      for (const stock of new Set([...Object.keys(hold), ...Object.keys(basis || {})]))
-        put('positions', [uid, stock], { quantity: hold[stock], basis: basis?.[stock] });
-      for (const [stock, z] of Object.entries(short)) put('short_positions', [uid, stock], z);
-      if (creditLoan) put('loans', [uid, 'credit', ''], creditLoan);
-      for (const [stock, l] of Object.entries(financeLoans || {}))
-        put('loans', [uid, 'finance', stock], l);
+      // The other version can contain a removed observation.
+      if (
+        timesChanged ||
+        (keys?.users ? [...keys.users] : Object.keys(other.users)).some(
+          (uid) => other.users[uid]?.daily?.lastTime !== users[uid]?.daily?.lastTime,
+        )
+      ) {
+        const times = {};
+        for (const [uid, user] of Object.entries(users))
+          if (user.daily) times[uid] = user.daily.lastTime;
+        if (Object.keys(times).length) put('observation_times', [], times);
+      }
     }
-    if (Object.keys(times).length) put('observation_times', [], times);
-    // A ladder update can change every rank at once. Keep its flags with the
-    // source region so a refresh does not rewrite every stock's trading data.
-    const ranks = new Map();
-    for (const [stock, { rank, missing, ambiguous, absent, ...x }] of Object.entries(stocks)) {
+    for (const [stock, { rank, missing, ambiguous, absent, ...x }] of differences(
+      stocks,
+      other?.stocks,
+      keys?.stocks,
+    ))
       put('stocks', [stock], x);
-      const region = x.region || 'AP';
-      if (!ranks.has(region)) ranks.set(region, {});
-      ranks.get(region)[stock] = { rank, missing, ambiguous, absent };
+    if (ranksChanged(stocks, other?.stocks, keys?.stocks)) {
+      const ranks = new Map();
+      for (const [stock, { rank, missing, ambiguous, absent, region = 'AP' }] of Object.entries(
+        stocks,
+      )) {
+        if (!ranks.has(region)) ranks.set(region, {});
+        ranks.get(region)[stock] = { rank, missing, ambiguous, absent };
+      }
+      for (const [region, items] of ranks) put('rank_snapshots', [region], items);
     }
-    for (const [region, items] of ranks) put('rank_snapshots', [region], items);
     // The maker replaces its entire price ladder on every quote. Keep those
     // disposable orders together, separate from individually keyed player orders.
-    const maker = [];
-    for (const o of orders) {
-      if (o.u === 'mm') maker.push(o);
-      else {
-        const { id, ...fields } = o;
-        put('orders', [id], fields);
+    if (orders !== other?.orders) {
+      for (const o of listChanges(orders, other?.orders))
+        if (o.u !== 'mm') {
+          const { id, ...fields } = o;
+          put('orders', [id], fields);
+        }
+      const maker = orders.filter((o) => o.u === 'mm'),
+        prior = (other?.orders || []).filter((o) => o.u === 'mm');
+      for (let i = 0; i < maker.length; i += 2000) {
+        const quotes = maker.slice(i, i + 2000);
+        if (!sameList(quotes, prior.slice(i, i + 2000))) put('maker_quotes', [i], { quotes });
       }
     }
-    for (let i = 0; i < maker.length; i += 2000)
-      put('maker_quotes', [i], { quotes: maker.slice(i, i + 2000) });
-    for (const { id, ...c } of conditions) put('conditions', [id], c);
-    for (const { id, bids, ...ipo } of ipos) {
+    for (const { id, ...c } of listChanges(conditions, other?.conditions))
+      put('conditions', [id], c);
+    for (const { id, bids, ...ipo } of listChanges(ipos, other?.ipos)) {
       put('ipos', [id], ipo);
-      bids.forEach((b, i) => put('ipo_bids', [id, i], b));
+      const prior = other?.ipos.find((i) => i.id === id);
+      if (bids !== prior?.bids)
+        bids.forEach((b, i) => {
+          if (b !== prior?.bids[i]) put('ipo_bids', [id, i], b);
+        });
     }
   }
   return rows;

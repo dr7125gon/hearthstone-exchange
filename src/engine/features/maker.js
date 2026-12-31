@@ -1,7 +1,7 @@
 import { seasonEnd, marketOpen } from '../core/time.js';
 import { values, stockRegion, sum, id } from '../core/util.js';
 import { regionFresh } from '../state/regions.js';
-import { available, active, cancel } from '../state/orderbook.js';
+import { writableOrder, available, active, cancel } from '../state/orderbook.js';
 import { get } from '../state/ledger.js';
 import { ref, mark, lazyMarketStats } from '../market/pricing.js';
 import { makerBatch } from '../market/matching.js';
@@ -44,6 +44,7 @@ function freeMakerCash(s, needed) {
     let keep = counts.get(o.k) === 1 ? 1 : 0,
       n = Math.min(o.q - keep, Math.ceil(lack / o.price));
     if (n <= 0) continue;
+    o = writableOrder(s, o);
     o.q -= n;
     lack -= n * o.price;
     if (!o.q) counts.set(o.k, counts.get(o.k) - 1);

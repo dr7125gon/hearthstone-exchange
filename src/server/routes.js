@@ -24,21 +24,18 @@ export const routes = {
     run: auth.register,
   },
   '/api/login': {
-    accountsOnly: true,
     auth: 'none',
     scope: 'current',
     prepare: auth.loginSecrets,
     run: auth.login,
   },
   '/api/logout': {
-    accountsOnly: true,
     auth: 'optional',
     scope: 'current',
     clearCookie: true,
     run: auth.logout,
   },
   '/api/admin/reset': {
-    accountsOnly: true,
     auth: 'admin',
     scope: 'current',
     prepare: auth.resetSecrets,

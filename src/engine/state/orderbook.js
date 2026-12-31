@@ -36,7 +36,8 @@ export function book(s, k, side) {
   return s.orders.filter((o) => o.q > 0 && o.k === k && o.side === side).sort(priority(side));
 }
 export function cancel(s, selector) {
-  s.orders = s.orders.filter((o) => !selector(o));
+  const keep = s.orders.filter((o) => !selector(o));
+  if (keep.length !== s.orders.length) s.orders = keep;
 }
 
 // Add newly resting quotes between observations. Rebuild after fills or cancellations.
@@ -81,4 +82,13 @@ export function orderIndex(s) {
       return list;
     },
   };
+}
+
+// In a trading batch the order array is private but its existing entries
+// may be frozen. Copy only an order that actually receives an amendment.
+export function writableOrder(s, order) {
+  if (!Object.isFrozen(order)) return order;
+  const i = s.orders.indexOf(order);
+  if (i < 0) throw Error('Order is no longer resting');
+  return (s.orders[i] = { ...order });
 }

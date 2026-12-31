@@ -1,3 +1,4 @@
+import { copyRecord } from '../core/copy.js';
 // A replacement or IOC can touch the initiating trader and counterparties on
 // one symbol. Isolate those balances and orders until validation succeeds.
 // Existing trades and audit records are never read or edited by route().
@@ -9,7 +10,7 @@ export function tradeDraft(s, u, k) {
     return { ...o };
   });
   const users = { ...s.users };
-  for (const id of participants) if (id !== 'mm') users[id] = structuredClone(s.users[id]);
+  for (const id of participants) if (id !== 'mm') users[id] = copyRecord(s.users[id]);
   return {
     ...s,
     users,
