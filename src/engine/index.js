@@ -6,3 +6,6 @@ export {fresh,audit,addAccount} from "./state/fresh.js";
 export {available} from "./state/orderbook.js";
 export {bankDebt,accrueBank} from "./state/loans.js";
 export {assertState} from "./state/invariants.js";
+export {weight,ref,ipoFloor,convergence,mark,settlementRate,expected} from "./market/pricing.js";
+export {assets} from "./market/valuation.js";
+export {decodeSnapshot,dailyRankChange} from "./market/snapshot.js";
