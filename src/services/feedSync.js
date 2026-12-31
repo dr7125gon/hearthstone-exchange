@@ -12,13 +12,15 @@ export function idle(s, now) {
     !Object.keys(s.trailing).length &&
     (s.testPurged || now < (s.testPurgeAt || TEST_PURGE_AT)) &&
     !s.testTop100Enabled &&
-    !Object.keys(s.stocks).length &&
+    Object.values(s.stocks).every((x) => ['delisted', 'cancelled', 'settled'].includes(x.status)) &&
     !s.orders.length &&
     !s.conditions.some((c) => c.status === 'waiting') &&
     !s.ipos.some((i) => ['open', 'pending'].includes(i.status)) &&
     s.achievementCursor === s.trades.length &&
     Object.values(s.users).every(
       (u) =>
+        !Object.keys(u.hold).length &&
+        !Object.keys(u.short || {}).length &&
         !u.creditLoan &&
         !u.marginCall &&
         !Object.keys(u.financeLoans).length &&

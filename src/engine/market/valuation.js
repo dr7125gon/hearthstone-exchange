@@ -5,10 +5,10 @@ import { bankDebt } from '../state/loans.js';
 import { marketOpen } from '../core/time.js';
 import { stockRegion } from '../core/util.js';
 
-function liquidation(s, u, k,index) {
+function liquidation(s, u, k, index) {
   let q = hold(s, u, k),
     total = 0;
-  for (let o of (index?index.book(k,'buy'):book(s, k, 'buy')).filter((o) => o.u !== u)) {
+  for (let o of (index ? index.book(k, 'buy') : book(s, k, 'buy')).filter((o) => o.u !== u)) {
     let n = Math.min(q, o.q);
     total += n * o.price;
     q -= n;
@@ -16,27 +16,28 @@ function liquidation(s, u, k,index) {
   }
   return total;
 }
-export function collateralPrice(s,k,t,stats) {
+export function collateralPrice(s, k, t, stats) {
   let x = get(s, k);
   if (x.absent || x.ambiguous || x.status !== 'live') return 0;
-  const price = mark(s,k,t,stats);
+  const price = mark(s, k, t, stats);
   return Math.min(x.last ?? price, price);
 }
-export function safeEquity(s,u,t,stats) {
+export function safeEquity(s, u, t, stats) {
   let a = s.users[u],
     net = a.cash - bankDebt(a);
-  for (let [k, q] of Object.entries(a.hold)) net += q * collateralPrice(s,k,t,stats);
+  for (let [k, q] of Object.entries(a.hold)) net += q * collateralPrice(s, k, t, stats);
   for (let [k, z] of Object.entries(a.short)) {
     let x = get(s, k);
-    net += z.collateral + z.proceeds - z.q * Math.max(mark(s,k,t,stats), x.last ?? 0);
+    net += z.collateral + z.proceeds - z.q * Math.max(mark(s, k, t, stats), x.last ?? 0);
   }
   return net;
 }
 // Daily marks and titles only need equity. Skip sorting the order book and
 // building position reports unless the caller needs liquidation values.
 export const accountEquity = (s, u, t) => valueAccount(s, u, t, false);
-export const assets = (s, u, t = Date.now(),stats,index) => valueAccount(s, u, t, true,stats,index);
-function valueAccount(s, u, t, details,stats,index) {
+export const assets = (s, u, t = Date.now(), stats, index) =>
+  valueAccount(s, u, t, true, stats, index);
+function valueAccount(s, u, t, details, stats, index) {
   let a = s.users[u],
     equity = a.cash,
     liquid = a.cash,
@@ -46,18 +47,18 @@ function valueAccount(s, u, t, details,stats,index) {
     shortPnl = details ? {} : null;
   for (let [k, q] of Object.entries(a.hold)) {
     let x = get(s, k),
-      price = x.last ?? mark(s,k,t,stats),
+      price = x.last ?? mark(s, k, t, stats),
       basis = a.basis?.[k];
     equity += q * price;
     if (!details) continue;
-    liquid += liquidation(s, u, k,index);
+    liquid += liquidation(s, u, k, index);
     let pnl = Number.isFinite(basis) ? q * (price - basis) : null;
     longPnl[k] = { price, pnl };
     if (pnl === null) missingCost = true;
     else unrealizedPnl += pnl;
   }
   for (let [k, z] of Object.entries(a.short)) {
-    let price = mark(s,k,t,stats),
+    let price = mark(s, k, t, stats),
       pnl = z.proceeds - z.q * price;
     equity += z.collateral + pnl;
     if (!details) continue;
@@ -65,7 +66,7 @@ function valueAccount(s, u, t, details,stats,index) {
     unrealizedPnl += pnl;
     let q = z.q,
       cost = 0;
-    for (let o of (index?index.book(k,'sell'):book(s, k, 'sell')).filter((o) => o.u !== u)) {
+    for (let o of (index ? index.book(k, 'sell') : book(s, k, 'sell')).filter((o) => o.u !== u)) {
       let n = Math.min(q, o.q);
       cost += n * o.price;
       q -= n;

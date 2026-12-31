@@ -76,6 +76,20 @@ function add(rows, table, key, value) {
   rows.set(token, { table, key, data });
 }
 
+function accountRows(rows, { month, accounts }) {
+  for (const [uid, { sessions, ...account }] of Object.entries(accounts)) {
+    add(rows, 'accounts', [month, uid], account);
+    sessions.forEach((session, i) => add(rows, 'sessions', [month, uid, i], session));
+  }
+}
+export function projectAccounts(root, previous) {
+  const rows = new Map(previous);
+  for (const [token, row] of previous)
+    if (row.key[0] === root.month && ['accounts', 'sessions'].includes(row.table))
+      rows.delete(token);
+  accountRows(rows, root);
+  return rows;
+}
 export function project(root, previous) {
   const rows = new Map();
   for (const s of [root, ...Object.values(root.trailing || {})]) {
@@ -113,10 +127,7 @@ export function project(root, previous) {
     }
     market('AP', { candidates, source, sourceError, sameNameTracks, rankBaseline });
     for (const [region, m] of Object.entries(regional || {})) market(region, m);
-    for (const [uid, { sessions, ...account }] of Object.entries(accounts)) {
-      put('accounts', [uid], account);
-      sessions.forEach((session, i) => put('sessions', [uid, i], session));
-    }
+    accountRows(rows, s);
     // A common five-minute observation updates every daily timestamp even
     // when equity is unchanged. Store those timestamps apart from user balances.
     const times = {};
@@ -176,6 +187,7 @@ export function writeChanges(sql, before, after) {
     }
   for (const [token, row] of after) {
     const prev = before.get(token);
+    if (prev === row) continue;
     if (prev && row.data.every((v, i) => v === prev.data[i])) continue;
     sql.exec(byName.get(row.table).upsert, ...row.key, ...row.data);
     changed = true;

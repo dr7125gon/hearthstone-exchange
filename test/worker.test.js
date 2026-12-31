@@ -604,3 +604,41 @@ test('same data with a new peer revision only updates replication metadata', () 
   assert.equal(ex.replica.status().sourceRevision, 2);
   assert.equal(ex.replica.status().handoffReady, 1);
 });
+
+test('session lookup expires, invalidates on reset, and only commits account rows and audit', () => {
+  const { ex, ctx, stats } = sqliteFixture(),
+    store = ex.store;
+  const t = Date.parse('2026-11-10T12:00:00+08:00');
+  const u = store.transact((s) => {
+    const id = E.addAccount(s, 'alice', 'hash', t);
+    s.accounts[id].sessions.push({ hash: 'test', exp: t + 1 });
+    return id;
+  });
+  assert.equal(store.sessionUser('test', t), u);
+  assert.equal(store.sessionUser('test', t + 1), null);
+  const writes = stats.write;
+  store.command((s) => {
+    s.accounts[u].sessions = [];
+    s.accounts[u].hash = 'new';
+    E.audit(s, 'reset', { u }, t);
+  }, true);
+  assert.equal(stats.write - writes, 4);
+  assert.equal(store.sessionUser('test', t), null);
+  assert.deepEqual(new Exchange(ctx, {}).store.snapshot(), store.snapshot());
+});
+test('command appends and replaced log prefixes survive a cold start', () => {
+  const { ex, ctx } = sqliteFixture(),
+    store = ex.store;
+  for (let i = 0; i < 5; i++) store.command((s) => E.audit(s, 'append', {}, i));
+  store.command((s) => {
+    s.audit = s.audit.slice(2);
+    E.audit(s, 'last', {}, 6);
+  });
+  store.transact((s) => {
+    s.audit[1] = { t: 9, action: 'edit', details: {} };
+  });
+  assert.deepEqual(
+    new Exchange(ctx, {}).store.read((s) => s.audit),
+    store.read((s) => s.audit),
+  );
+});

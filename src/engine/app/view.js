@@ -1,7 +1,7 @@
 import { dayStart, seasonEnd, marketOpen, marketCutoff, REGION_OFFSET } from '../core/time.js';
 import { values, stockRegion, rawStockName } from '../core/util.js';
 import { dailyRankChange } from '../market/snapshot.js';
-import { marketStats,mark, expected, convergence, ipoFloor } from '../market/pricing.js';
+import { marketStats, mark, expected, convergence, ipoFloor } from '../market/pricing.js';
 import { orderIndex } from '../state/orderbook.js';
 import { assets } from '../market/valuation.js';
 import { equippedTitle, achievementRows } from '../features/achievements.js';
@@ -86,7 +86,7 @@ export function marketStatus(s, t) {
     ),
   };
 }
-export function publicMarket(s,t,stats=marketStats(s),index=orderIndex(s)){
+export function publicMarket(s, t, stats = marketStats(s), index = orderIndex(s)) {
   const closes = previousCloses(s, t);
   let stocks = values(s.stocks).map((x) => ({
     ...x,
@@ -94,12 +94,12 @@ export function publicMarket(s,t,stats=marketStats(s),index=orderIndex(s)){
     rawName: rawStockName(x),
     ...dailyPriceChange(x, closes.get(x.id)),
     ...dailyRankChange(s, x, t),
-    reference: mark(s,x.id,t,stats),
-    expected: expected(s,x.id,null,stats),
+    reference: mark(s, x.id, t, stats),
+    expected: expected(s, x.id, null, stats),
     book: Object.fromEntries(
       ['buy', 'sell'].map((side) => {
         let levels = {};
-        for (let o of index.book(x.id,side)) levels[o.price] = (levels[o.price] || 0) + o.q;
+        for (let o of index.book(x.id, side)) levels[o.price] = (levels[o.price] || 0) + o.q;
         return [
           side,
           Object.entries(levels)
@@ -120,32 +120,35 @@ export function publicMarket(s,t,stats=marketStats(s),index=orderIndex(s)){
     ),
   };
 }
-function recentTrades(s,u){
- const rows=[];
- for(let i=s.trades.length-1;i>=0&&rows.length<100;i--){
- const row=s.trades[i];
- if(row.buyer===u||row.seller===u)rows.push(publicTrade(row));
- }
- return rows;
+function recentTrades(s, u) {
+  const rows = [];
+  for (let i = s.trades.length - 1; i >= 0 && rows.length < 100; i--) {
+    const row = s.trades[i];
+    if (row.buyer === u || row.seller === u) rows.push(publicTrade(row));
+  }
+  return rows;
 }
-export function view(s, u, t,root=s) {
-  let accounts = Object.fromEntries(Object.entries(root.accounts).map(([id, a]) => [id, a.name]));
+export function view(s, u, t, root = null) {
+  let accounts = Object.fromEntries(
+    Object.entries((root ?? s).accounts).map(([id, a]) => [id, a.name]),
+  );
   accounts.mm = '造市商';
-  const stats=marketStats(s),index=orderIndex(s);
+  const stats = marketStats(s),
+    index = orderIndex(s);
   const realized = todayRealized(s, t);
   let users = Object.entries(s.users)
     .map(([id, a]) => {
-      let value = assets(s,id,t,stats,index),
+      let value = assets(s, id, t, stats, index),
         base = a.daily?.base ?? value.equity;
       return {
         id,
-        name: accounts[id],
+        name: s.accounts[id]?.name,
         title: equippedTitle(s, id),
         ...a,
         ...value,
         score: value.equity - (a.rescueFunding || 0),
         lifetimeBankruptcies: s.accounts[id].bankruptcies || 0,
-        creditLimit: id === u ? creditLimit(s,id,t,stats) : undefined,
+        creditLimit: id === u ? creditLimit(s, id, t, stats) : undefined,
         dailyPnl: value.equity - base,
         dailyBase: base,
         dailyRealizedPnl: realized.get(id)?.missing ? null : (realized.get(id)?.total ?? 0),
@@ -159,7 +162,7 @@ export function view(s, u, t,root=s) {
     test: isTestMonth(s.month),
     paused: s.paused,
     settled: s.settled,
-    ...publicMarket(s,t,stats,index),
+    ...publicMarket(s, t, stats, index),
     mm: s.mm,
     pool: s.pool,
     bank: s.bank,
@@ -174,11 +177,9 @@ export function view(s, u, t,root=s) {
     orders: u ? index.orders(u) : [],
     conditions: u ? s.conditions.filter((c) => c.u === u) : [],
     trades: s.trades.slice(-200).reverse().map(publicTrade),
-    myTrades: u
-      ? recentTrades(s,u)
-      : [],
-    history: root.history
-      .filter((m) => root!==s || !isTestMonth(m.month) || s.staggered || t < TEST_PURGE_AT)
+    myTrades: u ? recentTrades(s, u) : [],
+    history: (root ?? s).history
+      .filter((m) => root || !isTestMonth(m.month) || s.staggered || t < TEST_PURGE_AT)
       .map(({ tradeLog, ...m }) => m),
     now: t,
     settlementCap: SETTLEMENT_CAP,
@@ -188,7 +189,7 @@ export function view(s, u, t,root=s) {
 }
 export function exchangeView(root, selected, u, t) {
   let ledger = ledgerFor(root, selected) || root;
-  let v = view(ledger, ledger.users[u] ? u : null, t,root);
+  let v = view(ledger, ledger.users[u] ? u : null, t, root);
   v.u = u;
 
   return { ...v, seasons: exchangeMonths(root, t) };

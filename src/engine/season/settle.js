@@ -53,7 +53,7 @@ function settlePositions(s, t, force) {
   for (let c of s.conditions.filter((c) => c.status === 'waiting')) c.status = 'cancelled';
   let listed = values(s.stocks).filter((x) => ['live', 'delisted'].includes(x.status));
   let valid = listed.filter((x) => x.status === 'live' && !x.absent && !x.ambiguous);
-  const shares=holdings(s);
+  const shares = holdings(s);
   let denom = sum(valid.map((x) => shares(x.id) * weight(x.rank)));
   let rates = Object.fromEntries(listed.map((x) => [x.id, 0]));
   for (let x of valid)

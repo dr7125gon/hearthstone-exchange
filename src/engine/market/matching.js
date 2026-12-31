@@ -59,18 +59,22 @@ export function sliced(o, q) {
 }
 // Funds and share locks are constant within one binary search. Re-read
 // them after every fill because the seller may repay a loan synchronously.
-function fillCheck(s,o,price,resting){
- const short=o.kind==='short',cover=o.kind==='cover';
- const funds=short||o.side==='buy'?available(s,o.u):0;
- const shares=short?get(s,o.k).inventory-lockedShares(s,'mm',o.k)-borrowReserved(s,o.k)
- :o.side==='sell'?hold(s,o.u,o.k)-lockedShares(s,o.u,o.k)-(o.u==='mm'?borrowReserved(s,o.k):0):0;
- return q=>{
- if(o.side==='sell'&&shares+(resting?q:0)<q)return false;
- if(o.side==='sell'&&!short)return true;
- const released=resting?reserve(o)-reserve(sliced(o,q)):0;
- const part=cover?portion(o,q):null;
- return funds+released+(part?part.c+part.p:0)>=q*price;
- };
+function fillCheck(s, o, price, resting) {
+  const short = o.kind === 'short',
+    cover = o.kind === 'cover';
+  const funds = short || o.side === 'buy' ? available(s, o.u) : 0;
+  const shares = short
+    ? get(s, o.k).inventory - lockedShares(s, 'mm', o.k) - borrowReserved(s, o.k)
+    : o.side === 'sell'
+      ? hold(s, o.u, o.k) - lockedShares(s, o.u, o.k) - (o.u === 'mm' ? borrowReserved(s, o.k) : 0)
+      : 0;
+  return (q) => {
+    if (o.side === 'sell' && shares + (resting ? q : 0) < q) return false;
+    if (o.side === 'sell' && !short) return true;
+    const released = resting ? reserve(o) - reserve(sliced(o, q)) : 0;
+    const part = cover ? portion(o, q) : null;
+    return funds + released + (part ? part.c + part.p : 0) >= q * price;
+  };
 }
 function fillOrder(s, buyer, seller, q, price, t) {
   let k = buyer.k,
@@ -156,10 +160,11 @@ export function route(s, o, t, market = false, ioc = false) {
     if (!market && (o.side === 'buy' ? a.price > o.price : a.price < o.price)) break;
     let lo = 0,
       hi = Math.min(o.q, a.q);
-    const incoming=fillCheck(s,o,a.price,false),resting=fillCheck(s,a,a.price,true);
+    const incoming = fillCheck(s, o, a.price, false),
+      resting = fillCheck(s, a, a.price, true);
     while (lo < hi) {
       let q = Math.ceil((lo + hi) / 2);
-      if (incoming(q)&&resting(q)) lo = q;
+      if (incoming(q) && resting(q)) lo = q;
       else hi = q - 1;
     }
     if (!lo) continue;

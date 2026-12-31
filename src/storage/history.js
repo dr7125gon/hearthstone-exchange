@@ -6,13 +6,22 @@ const byMonth = (root) => new Map(ledgers(root).map((s) => [s.month, s]));
 // Log records are immutable after commit. The normal case is an unchanged
 // prefix and a handful of appended entries. Purge and replica replacement may
 // also shorten or replace the prefix.
+// Only engine commands promise append-or-replace semantics. Track identity
+// separately so the cache cannot retain previous drafts through a chain.
+const prefixes = new WeakMap();
+export function logDraft(old, appendOnly) {
+  const next = old.slice();
+  if (appendOnly) prefixes.set(next, new WeakSet([old]));
+  return next;
+}
 function syncLog(sql, table, month, old = [], next = []) {
   let changed = false;
   if (next.length < old.length) {
     sql.exec('DELETE FROM ' + table + ' WHERE month=? AND ordinal>=?', month, next.length);
     changed = true;
   }
-  for (let i = 0; i < next.length; i++) {
+  const start = next === old || prefixes.get(next)?.has(old) ? old.length : 0;
+  for (let i = start; i < next.length; i++) {
     const row = next[i];
     if (old[i] === row) continue;
     const body = JSON.stringify(row);

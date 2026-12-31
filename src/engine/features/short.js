@@ -1,4 +1,4 @@
-import {tradeDraft,commitTrade} from '../state/transaction.js';
+import { tradeDraft, commitTrade } from '../state/transaction.js';
 import { tradable, openingAllowed } from '../market/access.js';
 import { p, get, transfer, collateral } from '../state/ledger.js';
 import { int, fail, sum, id, stockRegion } from '../core/util.js';
@@ -45,7 +45,7 @@ export function shortResult(s, u, d, t) {
   if (!q) {
     return { orderId: id(s), filled: 0 };
   }
-  const target = market ? tradeDraft(s,u,d.k) : s;
+  const target = market ? tradeDraft(s, u, d.k) : s;
   if (
     q >
     get(target, d.k).inventory - borrowReserved(target, d.k) - lockedShares(target, 'mm', d.k)
@@ -59,7 +59,7 @@ export function shortResult(s, u, d, t) {
     market,
   );
   if (market) {
-    if (filled)commitTrade(s,target);
+    if (filled) commitTrade(s, target);
     else orderId = id(s);
   }
   return { orderId, filled };

@@ -1,6 +1,6 @@
 import { fresh, assertState, migrateExchange } from '../engine.js';
-import { createTables, loadRows, project, writeChanges } from './rows.js';
-import { HistoryStore } from './history.js';
+import { createTables, loadRows, project, projectAccounts, writeChanges } from './rows.js';
+import { HistoryStore, logDraft } from './history.js';
 
 // Compare JSON semantics, including array order, without depending on object
 // key order. A failed import leaves the pre-migration chunks authoritative.
@@ -27,13 +27,13 @@ function freeze(value) {
 }
 
 // Share immutable log entries, but never their mutable arrays, across drafts.
-function draftOf({ trades, audit, history, trailing, candidates, regional, ...hot }) {
+function draftOf({ trades, audit, history, trailing, candidates, regional, ...hot }, appendOnly) {
   // Snapshots replace the candidate arrays, never edit individual candidates.
   const draft = {
     ...structuredClone(hot),
     candidates,
-    trades: trades.slice(),
-    audit: audit.slice(),
+    trades: logDraft(trades, appendOnly),
+    audit: logDraft(audit, appendOnly),
     history: history.slice(),
   };
   if (regional)
@@ -44,7 +44,9 @@ function draftOf({ trades, audit, history, trailing, candidates, regional, ...ho
       ]),
     );
   if (trailing)
-    draft.trailing = Object.fromEntries(Object.entries(trailing).map(([m, s]) => [m, draftOf(s)]));
+    draft.trailing = Object.fromEntries(
+      Object.entries(trailing).map(([m, s]) => [m, draftOf(s, appendOnly)]),
+    );
   return draft;
 }
 export class LedgerStore {
@@ -110,21 +112,49 @@ export class LedgerStore {
     const current = this.load();
     return current.persisted ? this.history.snapshot(current) : null;
   }
-  transact(fn, replica = null) {
+  sessionUser(hash, now) {
+    const current = this.load();
+    if (!current.sessions) {
+      const index = new Map();
+      for (const [uid, account] of Object.entries(current.state.accounts)) {
+        for (const session of account.sessions) {
+          if (!index.has(session.hash)) index.set(session.hash, []);
+          index.get(session.hash).push({ uid, exp: session.exp });
+        }
+      }
+      current.sessions = index;
+    }
+    return current.sessions.get(hash)?.find((entry) => entry.exp > now)?.uid ?? null;
+  }
+  // Login, logout and credential reset only edit accounts and append audit.
+  // Give them no mutable references to other tables.
+  command(fn, accountsOnly = false) {
+    return this.transact(fn, null, true, accountsOnly);
+  }
+  transact(fn, replica = null, appendOnly = false, accountsOnly = false) {
     const current = this.load(),
-      state = draftOf(current.state);
+      state = accountsOnly
+        ? {
+            ...current.state,
+            accounts: structuredClone(current.state.accounts),
+            audit: logDraft(current.state.audit, true),
+          }
+        : draftOf(current.state, appendOnly);
     const result = fn(state);
     if (result?.then) throw Error('Ledger transactions must be synchronous');
-    this.commit(current, state, replica);
+    this.commit(current, state, replica, false, accountsOnly);
     return result;
   }
   replace(replica) {
     const current = this.load();
     this.commit(current, migrateExchange(structuredClone(replica.ledger)), replica);
   }
-  commit(current, state, replica, importing = false) {
+  commit(current, state, replica, importing = false, accountsOnly = false) {
     assertState(state);
-    const rows = project(state, current?.rows);
+    const rows =
+      accountsOnly && current?.persisted
+        ? projectAccounts(state, current.rows)
+        : project(state, current?.rows);
     const baseline = importing || replica ? { ...state, history: state.history } : null;
     const next = this.storage.transactionSync(() => {
       const hot = writeChanges(this.sql, current?.rows ?? new Map(), rows);

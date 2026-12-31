@@ -1,4 +1,4 @@
-import {tradeDraft,commitTrade} from '../state/transaction.js';
+import { tradeDraft, commitTrade } from '../state/transaction.js';
 import { safeEquity } from '../market/valuation.js';
 import { due, accrueBank, newLoan, payLoan, trimLoans } from '../state/loans.js';
 import { eligible, tradable } from '../market/access.js';
@@ -10,11 +10,11 @@ import { available, book } from '../state/orderbook.js';
 import { route } from '../market/matching.js';
 import { assertState } from '../state/invariants.js';
 
-export function creditLimit(s, u, t,stats) {
+export function creditLimit(s, u, t, stats) {
   let a = s.users[u];
   return Math.max(
     0,
-    Math.min(s.bank, Math.floor(Math.max(0, safeEquity(s, u, t,stats)) * 0.5) - due(a.creditLoan)),
+    Math.min(s.bank, Math.floor(Math.max(0, safeEquity(s, u, t, stats)) * 0.5) - due(a.creditLoan)),
   );
 }
 export function borrowCredit(s, u, amount, t) {
@@ -76,17 +76,13 @@ export function financeBuyResult(s, u, d, t) {
   if (!q) {
     return { orderId: id(s), filled: 0 };
   }
-  let next = tradeDraft(s,u,d.k),
+  let next = tradeDraft(s, u, d.k),
     na = next.users[u],
-
     oid = id(next);
   transfer(next, 'bank', u, maxBorrow);
   let filled = route(next, { id: oid, u, k: d.k, side: 'buy', q, price, t }, t, market, true);
   let cost = sum(
-      next.trades
-
-        .filter((v) => v.buyOrder === oid)
-        .map((v) => v.q * v.price),
+      next.trades.filter((v) => v.buyOrder === oid).map((v) => v.q * v.price),
     ),
     loan = Math.floor(cost / 2);
   fail(loan <= maxBorrow, '融資額度不足');
@@ -99,6 +95,6 @@ export function financeBuyResult(s, u, d, t) {
   }
   audit(next, '融資買入', { u, k: d.k, filled, loan }, t);
   assertState(next);
-  commitTrade(s,next);
+  commitTrade(s, next);
   return { orderId: oid, filled };
 }

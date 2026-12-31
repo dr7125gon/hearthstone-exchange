@@ -23,9 +23,22 @@ export const routes = {
     prepare: auth.registerSecrets,
     run: auth.register,
   },
-  '/api/login': { auth: 'none', scope: 'current', prepare: auth.loginSecrets, run: auth.login },
-  '/api/logout': { auth: 'optional', scope: 'current', clearCookie: true, run: auth.logout },
+  '/api/login': {
+    accountsOnly: true,
+    auth: 'none',
+    scope: 'current',
+    prepare: auth.loginSecrets,
+    run: auth.login,
+  },
+  '/api/logout': {
+    accountsOnly: true,
+    auth: 'optional',
+    scope: 'current',
+    clearCookie: true,
+    run: auth.logout,
+  },
   '/api/admin/reset': {
+    accountsOnly: true,
     auth: 'admin',
     scope: 'current',
     prepare: auth.resetSecrets,
@@ -89,7 +102,11 @@ function receipt(s, d, start, { orderId, filled, retainedPriority }) {
 
 export function dispatch(route, root, context) {
   const { session, now, query, d } = context;
-  const u = session ? auth.identify(root, session, now) : null;
+  const u = session
+    ? context.sessionUser
+      ? context.sessionUser(session, now)
+      : auth.identify(root, session, now)
+    : null;
   if (route.auth === 'player') E.fail(u, '請先登入');
   if (route.advance) E.advanceExchange(root, now);
   const selected = query.get('season') || d.season;
