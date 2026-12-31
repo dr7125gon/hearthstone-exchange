@@ -1,3 +1,5 @@
+import { part } from './core/parts.js';
+import { settlementNotice } from './components/prices.js';
 import { updateClock } from './components/clock.js';
 import { history } from './pages/history.js';
 import { achievementPage } from './pages/achievements.js';
@@ -12,51 +14,35 @@ import { me, currentMarket, marketName, metric, stock } from './core/selectors.j
 import { $, esc, stamp, fmt, signed } from './core/format.js';
 import { ui } from './core/state.js';
 
-const previous = new WeakMap();
-function patch(element, html, key = '') {
-  const last = previous.get(element);
-  if (last?.html === html && last.key === key) return;
-  element.innerHTML = html;
-  previous.set(element, { html, key });
-}
-
+let screenKey;
 function render() {
   if (!ui.S) return;
-  let formState =
-    ui.page === 'market' && ui.selected && ui.renderedStock === ui.selected && $('side')
-      ? Object.fromEntries(
-          ['side', 'type', 'price', 'q', 'trigger', 'target', 'maxrange'].map((k) => [
-            k,
-            $(k)?.value,
-          ]),
-        )
-      : null;
   let a = me(),
     m = currentMarket();
   let bar = $('seasonbar');
   if (ui.S.seasons) {
     bar.hidden = false;
     let meta = ui.S.seasons;
-    let opts =
-      '<option value="auto"' +
-      (ui.seasonChoice === 'auto' ? ' selected' : '') +
-      '>依市場自動切換賽季</option>' +
-      meta.active
-        .map(
-          (x) =>
-            '<option value="' +
-            esc(x.month) +
-            '"' +
-            (ui.seasonChoice === x.month ? ' selected' : '') +
-            '>' +
-            esc(x.month) +
-            (x.month === meta.current ? ' 新賽季' : ' 上一賽季') +
-            '</option>',
-        )
-        .join('');
-    patch(
-      bar,
-      '<div class="row between"><label class="row">資產帳本 <select id="seasonSelect">' +
+    part(bar, [meta, ui.seasonChoice, ui.S.month, ui.S.test, ui.S.cutoff], () => {
+      let opts =
+        '<option value="auto"' +
+        (ui.seasonChoice === 'auto' ? ' selected' : '') +
+        '>依市場自動切換賽季</option>' +
+        meta.active
+          .map(
+            (x) =>
+              '<option value="' +
+              esc(x.month) +
+              '"' +
+              (ui.seasonChoice === x.month ? ' selected' : '') +
+              '>' +
+              esc(x.month) +
+              (x.month === meta.current ? ' 新賽季' : ' 上一賽季') +
+              '</option>',
+          )
+          .join('');
+      return (
+        '<div class="row between"><label class="row">資產帳本 <select id="seasonSelect">' +
         opts +
         '</select></label><strong>目前查看 ' +
         esc(ui.S.month) +
@@ -67,8 +53,9 @@ function render() {
         meta.active
           .filter((x) => x.settlementError)
           .map((x) => '<p class="gold">' + esc(x.month + ' ' + x.settlementError) + '</p>')
-          .join(''),
-    );
+          .join('')
+      );
+    });
   }
   $('season').textContent =
     marketName(ui.marketRegion) +
@@ -95,9 +82,11 @@ function render() {
       ? ' · ' + ui.S.error
       : '');
   $('account').textContent = ui.S.u ? (ui.S.accounts[ui.S.u] || '帳號') + ' ▾' : '登入 / 註冊';
-  patch(
+  part(
     $('metrics'),
-    metric('我的淨資產', fmt(a?.equity)) +
+    [a?.equity, a?.available, a?.dailyPnl, a?.dailyBase, a?.unrealizedPnl],
+    () =>
+      metric('我的淨資產', fmt(a?.equity)) +
       metric('可用現金', fmt(a?.available)) +
       metric(
         '今日總損益',
@@ -129,41 +118,104 @@ function render() {
     if (b.dataset.page === 'orders')
       b.textContent = '委託' + (ui.S.orders.length ? ' (' + ui.S.orders.length + ')' : '');
   });
-  const html =
-    ui.page === 'market'
-      ? ui.selected
-        ? detail(stock(ui.selected))
-        : market()
-      : ui.page === 'ipo'
-        ? ipos()
-        : ui.page === 'portfolio'
-          ? portfolio(a)
-          : ui.page === 'bank'
-            ? bankPage(a)
-            : ui.page === 'orders'
-              ? ordersPage()
-              : ui.page === 'players'
-                ? ui.player
-                  ? portfolio(
-                      ui.S.users.find((x) => x.id === ui.player),
-                      true,
-                    )
-                  : players()
-                : ui.page === 'achievements'
-                  ? achievementPage(a)
-                  : history();
-  patch(
-    $('content'),
-    (a?.marginCall && ui.page !== 'bank' ? bankWarning(a) : '') + html,
-    JSON.stringify([ui.S.month, ui.S.u, ui.page, ui.selected, ui.player, ui.marketRegion]),
-  );
-  updateClock();
-  ui.renderedStock = ui.page === 'market' ? ui.selected : null;
-  if (ui.selected && ui.page === 'market' && $('side')) {
-    if (formState)
-      for (let [k, v] of Object.entries(formState)) if ($(k) && v != null) $(k).value = v;
-    maxCalc();
-    preview();
+  const state = ui.S;
+  const key = JSON.stringify([
+    state.month,
+    state.u,
+    ui.page,
+    ui.selected,
+    ui.player,
+    ui.marketRegion,
+  ]);
+  const content = $('content');
+  if (screenKey !== key) {
+    content.innerHTML =
+      '<div data-warning style="display:contents"></div><div data-page-body style="display:contents"></div>';
+    screenKey = key;
   }
+  const host = content.lastElementChild;
+  part(content.firstElementChild, [a?.marginCall], () =>
+    a?.marginCall && ui.page !== 'bank' ? bankWarning(a) : '',
+  );
+  switch (ui.page) {
+    case 'market':
+      if (ui.selected) {
+        detail(host, stock(ui.selected), settlementNotice());
+        if ($('side')) {
+          maxCalc();
+          preview();
+        }
+      } else market(host, settlementNotice());
+      break;
+    case 'players':
+      if (!ui.player) {
+        players(host);
+        break;
+      }
+      part(host, [state.users, state.stocks, state.accounts, state.trades, state.myTrades], () =>
+        portfolio(
+          state.users.find((x) => x.id === ui.player),
+          true,
+        ),
+      );
+      break;
+    case 'ipo':
+      part(
+        host,
+        [
+          state.ipos,
+          state.stocks,
+          state.candidates,
+          state.test,
+          ui.search,
+          m.open,
+          m.fresh,
+          settlementNotice(),
+        ],
+        ipos,
+      );
+      break;
+    case 'bank':
+      part(host, [a, state.stocks], () => bankPage(a));
+      break;
+    case 'orders':
+      part(
+        host,
+        [
+          a,
+          state.orders,
+          state.conditions,
+          state.stocks,
+          state.accounts,
+          state.myTrades,
+          state.trades,
+        ],
+        ordersPage,
+      );
+      break;
+    case 'portfolio':
+      part(host, [a, state.stocks, state.accounts, state.trades, state.myTrades], () =>
+        portfolio(a),
+      );
+      break;
+    case 'achievements':
+      part(
+        host,
+        [
+          !!a,
+          state.achievements,
+          state.activeTitle,
+          ui.achievementCategory,
+          ui.achievementFilter,
+          ui.achievementSearch,
+          ui.showInactiveAchievements,
+        ],
+        () => achievementPage(a),
+      );
+      break;
+    default:
+      part(host, [state.accounts, state.history, state.seasons, ...ui.openHistoryMonths], history);
+  }
+  updateClock();
 }
 export { render };

@@ -4,7 +4,6 @@ const ui = {
   achievementSearch: '',
   showInactiveAchievements: false,
   openHistoryMonths: new Set(),
-  renderedStock: null,
   seasonChoice: 'auto',
   S: null,
   page: 'market',
@@ -13,7 +12,6 @@ const ui = {
   player: null,
   search: '',
   busy: false,
-  lastRefresh: '',
   adminKey: '',
   noticeTimer: null,
 };

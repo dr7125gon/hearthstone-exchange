@@ -1,6 +1,7 @@
+import { part } from '../core/parts.js';
 import { tradeTable } from '../components/trades.js';
 import { chart } from '../components/chart.js';
-import { settlementNotice, rankMovement, lastPrice, priceChange } from '../components/prices.js';
+import { rankMovement, lastPrice, priceChange } from '../components/prices.js';
 import { fmt, signed, esc, $, w } from '../core/format.js';
 import { ui } from '../core/state.js';
 import {
@@ -56,45 +57,90 @@ function tradingPosition(x) {
     '</div>'
   );
 }
-function detail(x) {
-  if (!x) return empty('股票不存在');
-  if (currentMarket().open === false)
-    return (
-      settlementNotice() +
-      '<div class="panel">' +
-      btn('← 市場行情', 'data-back') +
-      '<h2>' +
-      esc(x.name) +
-      ' #' +
-      x.rank +
-      '</h2><p>最終名次與持倉已凍結；預估結算價 ' +
-      fmt(x.expected) +
-      '</p>' +
-      chart(x) +
-      '</div>'
+function detail(host, x, notice) {
+  const open = currentMarket().open !== false;
+  if (!x || !open) {
+    part(host, [x, notice, ui.S.trades], () =>
+      !x
+        ? empty('股票不存在')
+        : notice +
+          '<div class="panel">' +
+          btn('← 市場行情', 'data-back') +
+          '<h2>' +
+          esc(x.name) +
+          ' #' +
+          x.rank +
+          '</h2><p>最終名次與持倉已凍結；預估結算價 ' +
+          fmt(x.expected) +
+          '</p>' +
+          chart(x) +
+          '</div>',
     );
-  let a = me();
-  return (
-    settlementNotice() +
-    '<div class="row">' +
-    btn('← 市場行情', 'data-back') +
-    '<span class="tag">#' +
-    x.rank +
-    '</span>' +
-    rankMovement(x) +
-    '<h2 style="margin:0">' +
-    esc(x.name) +
-    '</h2></div><div class="grid" style="margin-top:15px"><div><div class="panel"><div class="row between"><div><small>最新成交價</small><div class="big">' +
-    lastPrice(x) +
-    '</div><div>' +
-    priceChange(x) +
-    ' <small>昨收 ' +
-    fmt(x.previousClose) +
-    '</small></div></div><div><small>造市參考價</small><div class="big">' +
-    fmt(x.reference) +
-    '</div></div></div><h3>最近成交走勢</h3>' +
-    chart(x) +
-    '</div><div class="panel"><h2>委託簿</h2>' +
+    return;
+  }
+  part(
+    host,
+    [x.id],
+    () =>
+      '<div data-notice style="display:contents"></div><div class="row" data-heading></div><div class="grid" style="margin-top:15px"><div><div class="panel"><div data-price style="display:contents"></div><div data-chart style="display:contents"></div></div><div class="panel"><h2>委託簿</h2><div data-book style="display:contents"></div></div></div><div><div class="panel"><h2>下單</h2><small data-supply></small><div data-position style="display:contents"></div>' +
+      field(
+        '操作',
+        '<select id="side"><option value="buy">買入</option><option value="sell">賣出</option><option value="short">融券放空</option><option value="cover">融券回補</option></select>',
+      ) +
+      field(
+        '委託方式',
+        '<select id="type"><option value="limit">限價單</option><option value="market">市價單</option></select>',
+      ) +
+      field('委託價格', num('price', x.book.sell[0]?.price || x.reference)) +
+      field('股數', num('q', 10)) +
+      '<button class="primary max" id="trade">送出委託</button><button class="max" id="financeTrade" style="margin-top:8px">融資買入（自備約一半）</button><p class="muted" id="estimate">以現有掛單為準，未必全部成交。</p><details><summary>進階交易功能</summary>' +
+      field(
+        '條件',
+        '<select id="trigger"><option value="above">最新成交價 ≥</option><option value="below">最新成交價 ≤</option><option value="rankup">排名進入前</option><option value="rankdown">排名跌出</option></select>',
+      ) +
+      field('觸發數值', num('target', 50)) +
+      '<button id="condition">建立條件單</button><p class="muted">觸發時才檢查資金及持股，不保證成交。</p></details></div><div class="panel"><h2>爐石股市分析師麥斯</h2><p class="muted">假設現在結算，只改變此選手的名次。</p><div class="row between"><span>假設最終排名</span><strong id="maxrank">#' +
+      x.rank +
+      '</strong></div><input id="maxrange" type="range" min="1" max="2001" value="' +
+      Math.min(2001, x.rank) +
+      '"><div class="row">' +
+      [1, 10, 50, 51, 100, 200, 500, 2001]
+        .map((r) => btn(r === 2001 ? '榜外' : '#' + r, 'data-rank="' + r + '"'))
+        .join('') +
+      '</div><p><small>預估每股結算價</small><br><strong class="big positive" id="maxprice">—</strong></p><div class="muted" id="maxprofit">—</div></div>' +
+      '</div></div><div class="panel"><h2>最近成交</h2><div data-recent style="display:contents"></div></div>',
+  );
+  const slot = (name) => host.querySelector('[data-' + name + ']');
+  part(slot('notice'), [notice], () => notice);
+  part(
+    slot('heading'),
+    [x.rank, x.name, x.rankChange, x.previousRank],
+    () =>
+      btn('← 市場行情', 'data-back') +
+      '<span class="tag">#' +
+      x.rank +
+      '</span>' +
+      rankMovement(x) +
+      '<h2 style="margin:0">' +
+      esc(x.name) +
+      '</h2>',
+  );
+  part(
+    slot('price'),
+    [x.last, x.dailyChange, x.dailyChangePct, x.previousClose, x.reference],
+    () =>
+      '<div class="row between"><div><small>最新成交價</small><div class="big">' +
+      lastPrice(x) +
+      '</div><div>' +
+      priceChange(x) +
+      ' <small>昨收 ' +
+      fmt(x.previousClose) +
+      '</small></div></div><div><small>造市參考價</small><div class="big">' +
+      fmt(x.reference) +
+      '</div></div></div><h3>最近成交走勢</h3>',
+  );
+  part(slot('chart'), [ui.S.trades, x.id], () => chart(x));
+  part(slot('book'), [x.book], () =>
     table(
       ['賣價', '數量', '買價', '數量'],
       Array.from({ length: 5 }, (_, i) => [
@@ -103,40 +149,16 @@ function detail(x) {
         '<span class="positive">' + fmt(x.book.buy[i]?.price) + '</span>',
         fmt(x.book.buy[i]?.q),
       ]),
-    ) +
-    '</div></div><div><div class="panel"><h2>下單</h2><small>實際庫存 ' +
-    fmt(x.inventory) +
-    ' 股 · 已借出 ' +
-    fmt(x.loaned) +
-    ' 股｜免手續費</small>' +
-    tradingPosition(x) +
-    field(
-      '操作',
-      '<select id="side"><option value="buy">買入</option><option value="sell">賣出</option><option value="short">融券放空</option><option value="cover">融券回補</option></select>',
-    ) +
-    field(
-      '委託方式',
-      '<select id="type"><option value="limit">限價單</option><option value="market">市價單</option></select>',
-    ) +
-    field('委託價格', num('price', x.book.sell[0]?.price || x.reference)) +
-    field('股數', num('q', 10)) +
-    '<button class="primary max" id="trade">送出委託</button><button class="max" id="financeTrade" style="margin-top:8px">融資買入（自備約一半）</button><p class="muted" id="estimate">以現有掛單為準，未必全部成交。</p><details><summary>進階交易功能</summary>' +
-    field(
-      '條件',
-      '<select id="trigger"><option value="above">最新成交價 ≥</option><option value="below">最新成交價 ≤</option><option value="rankup">排名進入前</option><option value="rankdown">排名跌出</option></select>',
-    ) +
-    field('觸發數值', num('target', 50)) +
-    '<button id="condition">建立條件單</button><p class="muted">觸發時才檢查資金及持股，不保證成交。</p></details></div><div class="panel"><h2>爐石股市分析師麥斯</h2><p class="muted">假設現在結算，只改變此選手的名次。</p><div class="row between"><span>假設最終排名</span><strong id="maxrank">#' +
-    x.rank +
-    '</strong></div><input id="maxrange" type="range" min="1" max="2001" value="' +
-    Math.min(2001, x.rank) +
-    '"><div class="row">' +
-    [1, 10, 50, 51, 100, 200, 500, 2001]
-      .map((r) => btn(r === 2001 ? '榜外' : '#' + r, 'data-rank="' + r + '"'))
-      .join('') +
-    '</div><p><small>預估每股結算價</small><br><strong class="big positive" id="maxprice">—</strong></p><div class="muted" id="maxprofit">—</div></div></div></div><div class="panel"><h2>最近成交</h2>' +
-    tradeTable(ui.S.trades.filter((t) => t.k === x.id)) +
-    '</div>'
+    ),
+  );
+  part(
+    slot('supply'),
+    [x.inventory, x.loaned],
+    () => '實際庫存 ' + fmt(x.inventory) + ' 股 · 已借出 ' + fmt(x.loaned) + ' 股｜免手續費',
+  );
+  part(slot('position'), [me(), ui.S.orders, x.id], () => tradingPosition(x));
+  part(slot('recent'), [ui.S.trades, ui.S.accounts, x.name], () =>
+    tradeTable(ui.S.trades.filter((t) => t.k === x.id)),
   );
 }
 function qfix() {

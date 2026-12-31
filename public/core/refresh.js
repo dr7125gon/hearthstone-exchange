@@ -1,3 +1,4 @@
+import { shareData } from './parts.js';
 import { updateClock } from '../components/clock.js';
 import { render } from '../render.js';
 import { $, fmt } from './format.js';
@@ -68,11 +69,10 @@ async function refresh(force = false, silent = false) {
     if (identityChanged) {
       ui.selected = null;
       ui.player = null;
-      ui.renderedStock = null;
       if ($('dialog').open) $('dialog').close();
     }
     fillNotices(d, silent);
-    ui.S = d;
+    ui.S = shareData(ui.S, d);
     let bidButton = $('dialog').open && $('modal').querySelector('[data-sendbid]'),
       ipoCurrent = bidButton && ui.S.ipos.find((i) => i.id === bidButton.dataset.sendbid);
     if (ipoCurrent && $('ipoIndicative'))
@@ -82,21 +82,16 @@ async function refresh(force = false, silent = false) {
         '</strong> · 已認購 ' +
         fmt(ipoCurrent.demand) +
         ' / 5,000 股';
-    // The countdown updates independently. Include every other response
-    // field so a session or role change cannot leave the old controls visible.
-    const { now, ...snapshot } = d;
-    const signature = JSON.stringify(snapshot);
-    if (force || identityChanged || signature !== ui.lastRefresh) {
-      if (
-        force ||
-        identityChanged ||
-        !$('content').contains(document.activeElement) ||
-        document.activeElement.tagName === 'BUTTON'
-      ) {
-        ui.lastRefresh = signature;
-        render();
-      } else updateClock();
-    } else updateClock();
+    // The market and stock screens keep their input nodes across ticks.
+    if (
+      force ||
+      identityChanged ||
+      ui.page === 'market' ||
+      !$('content').contains(document.activeElement) ||
+      document.activeElement.tagName === 'BUTTON'
+    )
+      render();
+    else updateClock();
   } catch (e) {
     if (seq === refreshSeq) {
       nextPollMs = Math.min(MAX_POLL_MS, nextPollMs * 2);
