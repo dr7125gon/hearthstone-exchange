@@ -1,31 +1,8 @@
-export const MILLION=1000000, STEP=300000, HOUR=3600000, TEST_MONTH='2026-12', SETTLEMENT_CAP=1500;
-export const month=t=>new Date(t+8*HOUR).toISOString().slice(0,7);
-export const taipeiDay=t=>new Date(t+8*HOUR).toISOString().slice(0,10);
-export const dayStart=t=>Math.floor((t+8*HOUR)/(24*HOUR))*24*HOUR-8*HOUR;
-export const cutoff=m=>Date.parse(m+'-01T00:00:00+08:00')+new Date(Date.UTC(+m.slice(0,4),+m.slice(5),0)).getUTCDate()*24*HOUR;
-export const REGION_OFFSET={AP:0,EU:7*HOUR,NA:16*HOUR};
-export const regionMonth=(t,r='AP')=>month(t-REGION_OFFSET[r]);
-export const regionCutoff=(m,r='AP')=>cutoff(m)+REGION_OFFSET[r];
-export const seasonEnd=s=>cutoff(s.month)+(s.staggered?REGION_OFFSET.NA:0);
-export const marketCutoff=(s,r)=>s.staggered?regionCutoff(s.month,r):cutoff(s.month);
-export const marketOpen=(s,r,t)=>!s.settled&&t<marketCutoff(s,r)&&(!s.staggered||regionMonth(t,r)===s.month);
-const snapshotMonth=(s,t,r)=>s.staggered?regionMonth(t,r):month(t);
-export const weight=r=>r>0?(r<=50?3:1)/Math.sqrt(r):0;
-export const ref=r=>Math.max(1,Math.round(1000*weight(r)));
-export const IPO_SHARES=5000;
-export const ipoFloor=r=>Math.max(10,Math.min(100,Math.round(ref(r)*.10)));
-export const IPO_PRICING='heat-v1';
-export const fail=(ok,msg)=>{if(!ok)throw Error(msg)};
-const int=(v,min=1,max=1e10)=>{v=Number(v);fail(Number.isSafeInteger(v)&&v>=min&&v<=max,'數值不合法');return v};
-const sum=a=>a.reduce((x,y)=>x+y,0);
-const values=o=>Object.values(o);
-const id=s=>String(++s.seq);
-const owns=(o,k)=>Object.hasOwn(o,k);
-export const REGIONS=['AP','NA','EU'];
-export function regionCode(r='AP'){r=String(r||'AP').toUpperCase();if(r==='US')r='NA';fail(REGIONS.includes(r),'無效市場');return r;}
-const stockRegion=x=>x?.region||'AP';
-const rawStockName=x=>x.rawName??x.name;
-const displayStockName=(name,r)=>r==='AP'?name:name+'-'+r;
+import {regionCode,fail,values,id,owns,sum,stockRegion,rawStockName,int,displayStockName} from "./engine/core/util.js";
+import {marketCutoff,snapshotMonth,month,seasonEnd,DAY,marketOpen,regionMonth,dayStart,taipeiDay,cutoff,REGION_OFFSET} from "./engine/core/time.js";
+import {MILLION,HOUR,CREDIT_RATE,FINANCE_RATE,SETTLEMENT_CAP,TEST_MONTH,IPO_PRICING,IPO_SHARES,MARGIN_GRACE,STEP,REGIONS,TEST_PURGE_AT} from "./engine/core/constants.js";
+export * from "./engine/index.js";
+
 function marketState(s,r='AP',create=false){r=regionCode(r);if(r==='AP')return s;if(create){s.regional??={};return s.regional[r]??={source:null,sourceError:'等待該區快照',candidates:[]};}return s.regional?.[r]||{source:null,sourceError:'等待該區快照',candidates:[]};}
 const regionFresh=(s,r,t)=>{let source=marketState(s,r).source;let asOf=s.staggered?Math.min(t,marketCutoff(s,r)):t;return !!source&&asOf-source.end<=30*60000&&snapshotMonth(s,source.end,r)===s.month;};
 export const regionSource=(s,r)=>marketState(s,r).source;
@@ -47,12 +24,68 @@ const lockedShares=(s,u,k)=>sum(active(s).filter(o=>o.u===u&&o.k===k&&o.side==='
 const borrowReserved=(s,k)=>sum(active(s).filter(o=>o.k===k&&o.kind==='short').map(o=>o.q));
 const coverOrders=(s,u,k)=>active(s).filter(o=>o.u===u&&o.k===k&&o.kind==='cover');
 export const available=(s,u)=>cash(s,u)-lockedCash(s,u);
-export const convergence=(s,t,r="AP")=>Math.max(0,Math.min(1,1-(marketCutoff(s,r)-t)/(24*HOUR)));
-export function mark(s,k,t=Date.now()){const x=get(s,k);const base=ref(x.rank||2001)*x.anchor*Math.exp(s.settings.sensitivity*(x.initialInventory-x.inventory-x.loaned)/x.supply);const blend=convergence(s,t,stockRegion(x));const target=blend&&x.status==='live'&&!x.absent&&!x.ambiguous?expected(s,k):null;return Math.max(1,Math.round(target===null?base:base*(1-blend)+target*blend))}
-function eligible(s,t){fail(!s.paused&&!s.settled&&t<seasonEnd(s),'市場休市');}
-function tradable(s,k,t){eligible(s,t);const x=get(s,k);fail(marketOpen(s,stockRegion(x),t),'該區已休市或尚未開市');fail(x.status==='live'&&!x.ambiguous&&!x.halt,'股票暫停交易');return x}
 function book(s,k,side){return active(s).filter(o=>o.k===k&&o.side===side).sort((a,b)=>(side==='buy'?b.price-a.price:a.price-b.price)||Number(a.id)-Number(b.id))}
 function cancel(s,selector){s.orders=s.orders.filter(o=>!selector(o));}
+const due=l=>l?l.principal+l.interest:0;
+const loans=a=>[a.creditLoan,...Object.values(a.financeLoans||{})].filter(Boolean);
+export const bankDebt=a=>sum(loans(a).map(due));
+function accrue(l,rate,t){
+ if(!l)return;let elapsed=Math.max(0,t-l.last);if(!elapsed)return;
+ let accrued=l.principal*rate*elapsed/DAY+(l.carry||0),n=Math.floor(accrued);
+ l.interest+=n;l.carry=accrued-n;l.last=t;
+}
+export function accrueBank(s,t){t=Math.min(t,seasonEnd(s));for(let a of values(s.users)){accrue(a.creditLoan,CREDIT_RATE,t);for(let l of Object.values(a.financeLoans||{}))accrue(l,FINANCE_RATE,t);}}
+function newLoan(t){return {principal:0,interest:0,carry:0,last:t};}
+function payLoan(s,u,l,amount){
+ if(!l||amount<=0)return 0;
+ let n=Math.min(due(l),Math.floor(amount),Math.max(0,available(s,u)));
+ let interest=Math.min(n,l.interest);l.interest-=interest;l.principal-=n-interest;
+ s.users[u].cash-=n;s.bank+=n;return n;
+}
+function trimLoans(a){if(a.creditLoan&&!due(a.creditLoan))a.creditLoan=null;for(let [k,l] of Object.entries(a.financeLoans||{}))if(!due(l))delete a.financeLoans[k];}
+function payAll(s,u,amount){let a=s.users[u],paid=0;for(let l of loans(a)){paid+=payLoan(s,u,l,amount-paid);if(paid>=amount)break;}trimLoans(a);return paid;}
+function repayOnSale(s,u,k,amount,t){
+ let a=s.users[u],l=a.financeLoans?.[k];if(!l)return;
+ accrue(l,FINANCE_RATE,Math.min(t,seasonEnd(s)));payLoan(s,u,l,amount);
+ l.shares=Math.min(l.shares,a.hold[k]||0);trimLoans(a);
+}
+export function assertState(s){for(let old of Object.values(s.trailing||{}))assertState(old);let total=s.mm+s.pool+(s.bank||0)+sum(values(s.users).map(a=>a.cash+sum(values(a.short).map(z=>z.collateral+z.proceeds))));fail(total===s.issued,'資金帳本不平衡 '+total+' / '+s.issued);fail(s.mm>=0&&s.pool>=0&&(s.bank||0)>=0&&available(s,'mm')>=0,'系統資金不足');for(let [u,a] of Object.entries(s.users)){fail(a.cash>=0&&available(s,u)>=0,'玩家資金不足');for(let l of loans(a))fail(Number.isSafeInteger(l.principal)&&l.principal>=0&&Number.isSafeInteger(l.interest)&&l.interest>=0,'銀行貸款帳本不平衡');for(let [k,q] of Object.entries(a.hold))fail(q>=0&&lockedShares(s,u,k)<=q,'玩家股票不足');for(let [k,z] of Object.entries(a.short)){let os=coverOrders(s,u,k);fail(sum(os.map(o=>o.q))<=z.q&&sum(os.map(o=>o.c))<=z.collateral&&sum(os.map(o=>o.p))<=z.proceeds,'回補鎖定額不平衡');}for(let o of active(s).filter(o=>o.u===u&&o.kind==='cover'))fail(!!a.short[o.k],'回補委託無空單');}for(let x of values(s.stocks).filter(x=>['live','ipo'].includes(x.status))){fail(x.inventory>=0&&lockedShares(s,'mm',x.id)+borrowReserved(s,x.id)<=x.inventory,'造市庫存不足');fail(x.inventory+sum(values(s.users).map(a=>a.hold[x.id]||0))===x.supply,'股票帳本不平衡');fail(x.loaned===sum(values(s.users).map(a=>a.short[x.id]?.q||0)),'借券帳本不平衡');}}
+export const weight=r=>r>0?(r<=50?3:1)/Math.sqrt(r):0;
+export const ref=r=>Math.max(1,Math.round(1000*weight(r)));
+export const ipoFloor=r=>Math.max(10,Math.min(100,Math.round(ref(r)*.10)));
+export const convergence=(s,t,r="AP")=>Math.max(0,Math.min(1,1-(marketCutoff(s,r)-t)/(24*HOUR)));
+export function mark(s,k,t=Date.now()){const x=get(s,k);const base=ref(x.rank||2001)*x.anchor*Math.exp(s.settings.sensitivity*(x.initialInventory-x.inventory-x.loaned)/x.supply);const blend=convergence(s,t,stockRegion(x));const target=blend&&x.status==='live'&&!x.absent&&!x.ambiguous?expected(s,k):null;return Math.max(1,Math.round(target===null?base:base*(1-blend)+target*blend))}
+// Cap the payout coefficient; it never distributes more than the existing pool.
+export const settlementRate=(pool,denom)=>denom>0?Math.min(SETTLEMENT_CAP,pool/denom):0;
+const held=(s,k)=>sum(values(s.users).map(a=>a.hold[k]||0));
+export function expected(s,k,r=null){let x=get(s,k);if(x.status==='delisted'||x.status==='settled')return 0;if(r===null&&(x.absent||x.ambiguous))return 0;let w=weight(r??x.rank);if(!w)return 0;let total=sum(values(s.stocks).filter(y=>y.status==='live'||y.status==='ipo').map(y=>held(s,y.id)*(y.id===k?w:y.absent||y.ambiguous?0:weight(y.rank))));return settlementRate(s.pool,total||w)*w;}
+function liquidation(s,u,k){let q=hold(s,u,k),total=0;for(let o of book(s,k,'buy').filter(o=>o.u!==u)){let n=Math.min(q,o.q);total+=n*o.price;q-=n;if(!q)break;}return total;}
+function collateralPrice(s,k,t){let x=get(s,k);if(x.absent||x.ambiguous||x.status!=='live')return 0;return Math.min(x.last??mark(s,k,t),mark(s,k,t));}
+function safeEquity(s,u,t){
+ let a=s.users[u],net=a.cash-bankDebt(a);
+ for(let [k,q] of Object.entries(a.hold))net+=q*collateralPrice(s,k,t);
+ for(let [k,z] of Object.entries(a.short)){let x=get(s,k);net+=z.collateral+z.proceeds-z.q*Math.max(mark(s,k,t),x.last??0);}
+ return net;
+}
+export function assets(s,u,t=Date.now()){
+ let a=s.users[u],equity=a.cash,liquid=a.cash,unrealizedPnl=0,missingCost=false;
+ let longPnl={},shortPnl={};
+ for(let [k,q] of Object.entries(a.hold)){
+  let x=get(s,k),price=x.last??mark(s,k,t),basis=a.basis?.[k];
+  equity+=q*price;liquid+=liquidation(s,u,k);
+  let pnl=Number.isFinite(basis)?q*(price-basis):null;
+  longPnl[k]={price,pnl};if(pnl===null)missingCost=true;else unrealizedPnl+=pnl;
+ }
+ for(let [k,z] of Object.entries(a.short)){
+  let price=mark(s,k,t),pnl=z.proceeds-z.q*price;
+  shortPnl[k]={price,pnl};unrealizedPnl+=pnl;
+  equity+=z.collateral+pnl;let q=z.q,cost=0;
+  for(let o of book(s,k,'sell').filter(o=>o.u!==u)){let n=Math.min(q,o.q);cost+=n*o.price;q-=n;if(!q)break;}
+  liquid+=z.collateral+z.proceeds-cost-q*price;
+ }
+ let debt=bankDebt(a);return {grossEquity:equity,equity:equity-debt,liquid:liquid-debt,debt,unrealizedPnl:missingCost?null:unrealizedPnl,longPnl,shortPnl};
+}
+const hasFrozen=(s,u,t)=>s.staggered&&[...Object.keys(s.users[u].hold),...Object.keys(s.users[u].short)].some(k=>!marketOpen(s,stockRegion(s.stocks[k]),t));
 function execute(s,k,buyer,seller,q,price,t,kind='trade'){fail(q>0&&cash(s,buyer)>=q*price&&hold(s,seller,k)>=q,'資金或股票不足');money(s,buyer,-q*price);money(s,seller,q*price);let oldHold=hold(s,buyer,k);if(buyer!=='mm'){let a=s.users[buyer];a.basis??={};a.basis[k]=((a.basis[k]||0)*oldHold+q*price)/(oldHold+q);}move(s,seller,k,-q);if(seller!=='mm'&&!hold(s,seller,k))delete s.users[seller].basis?.[k];move(s,buyer,k,q);let x=get(s,k);x.last=price;x.volume+=q;s.trades.push({id:id(s),k,buyer,seller,q,price,t,kind,buyerPnl:null,sellerPnl:null});}
 // Cover orders allocate a fixed portion of existing position collateral and short proceeds.
 // Adding to a short does not change the funding of already resting cover orders.
@@ -109,6 +142,62 @@ function route(s,o,t,market=false,ioc=false){
   if(o.q>0){fail(available(s,o.u)>=reserve(o),'可用資金不足');s.orders.push(o);}
  }
  return filled;
+}
+function eligible(s,t){fail(!s.paused&&!s.settled&&t<seasonEnd(s),'市場休市');}
+function tradable(s,k,t){eligible(s,t);const x=get(s,k);fail(marketOpen(s,stockRegion(x),t),'該區已休市或尚未開市');fail(x.status==='live'&&!x.ambiguous&&!x.halt,'股票暫停交易');return x}
+function openingAllowed(s,u,t){if(hasFrozen(s,u,t))fail(assets(s,u,t).equity>0,'休市凍結部位待結算，資產不足不可新增部位');let c=s.users[u]?.marginCall;fail(!c||t<c.deadline,'追繳逾期，請先還款或平倉');}
+export function decodeSnapshot(d,region='AP',targetMonth=null){
+ region=regionCode(region);let sourceRegion=region==='NA'?'US':region;
+ fail(d?.format===1&&d.region===sourceRegion&&d.mode==='standard'&&!d.sample&&Array.isArray(d.names)&&Array.isArray(d.snapshots),'不是該區正式標準快照');
+ const valid=v=>Number.isFinite(Date.parse(v?.end))&&Array.isArray(v.ranks)&&Number.isSafeInteger(v.total)&&v.ranks.length>=Math.min(2000,v.total)&&v.consistency==='boundary_checked_not_atomic'&&!v.partial&&!v.rescue&&!v.stale;
+ const all=d.snapshots.filter(v=>valid(v)&&(!targetMonth||regionMonth(Date.parse(v.end),region)===targetMonth)).sort((a,b)=>Date.parse(b.end)-Date.parse(a.end)),v=all[0];fail(v,'沒有完整快照');
+ const namesOf=v=>v.ranks.slice(0,2000).map(i=>d.names[i]);
+ let end=Date.parse(v.end),names=namesOf(v);fail(names.every(n=>typeof n==='string'&&(region!=='AP'||n.length)),'排名索引錯誤');
+ const midnight=dayStart(end),prev=all.find(v=>{let p=Date.parse(v.end);return p<midnight&&p>=midnight-24*HOUR&&month(p)===month(end);});
+ let previous=null;if(prev){let n=namesOf(prev);if(n.every(x=>typeof x==='string'&&(region!=='AP'||x.length)))previous={end:Date.parse(prev.end),names:n};}
+ return {end,season:d.season,names,previous,region};
+}
+function rememberRankClose(s,v){
+ const date=taipeiDay(v.end),midnight=dayStart(v.end);
+ const inPreviousDay=end=>Number.isFinite(end)&&end>=midnight-24*HOUR&&end<midnight&&snapshotMonth(s,end,v.region||'AP')===s.month;
+ if(s.rankBaseline?.date!==date)s.rankBaseline={date,end:null,ranks:{},verified:false};
+ let b=s.rankBaseline;
+ // A previously processed snapshot preserves the verified primary identity of same-name players.
+ if(inPreviousDay(s.source?.end)&&(b.end===null||s.source.end>=b.end)){
+  b.end=s.source.end;b.ranks=Object.fromEntries(s.candidates.filter(c=>!c.ambiguous).map(c=>[c.name,c.rank]));b.verified=true;
+ }
+ if(v.previous&&inPreviousDay(v.previous.end)&&(b.end===null||v.previous.end>b.end)){
+  let counts=new Map();for(let n of v.previous.names)counts.set(n,(counts.get(n)||0)+1);
+  b.end=v.previous.end;b.ranks=Object.fromEntries(v.previous.names.map((n,i)=>[n,i+1]).filter(([n])=>counts.get(n)===1));b.verified=false;
+ }
+}
+export function dailyRankChange(s,x,t){
+ let m=marketState(s,stockRegion(x)),b=m.rankBaseline,n=rawStockName(x);
+ if(!b||b.date!==taipeiDay(t)||x.absent||x.ambiguous||!owns(b.ranks,n)||(!b.verified&&(m.sameNameTracks||[]).some(y=>y.name===n)))return {previousRank:null,rankChange:null};
+ let previousRank=b.ranks[n];return {previousRank,rankChange:previousRank-x.rank};
+}
+// Same-name listings only follow the highest-ranked identified occurrence.
+// A lower homonym is never eligible. Keep the primary's last rank even if absent.
+function sameNameCandidates(s,names){
+ const groups=new Map();names.forEach((name,i)=>{if(!name.trim())return;if(!groups.has(name))groups.set(name,[]);groups.get(name).push(i+1);});
+ const tracks=new Map((s.sameNameTracks||[]).map(x=>[x.name,x])), blocked=new Set(), list=[];
+ const activeStocks=values(s.stocks).filter(x=>['live','ipo'].includes(x.status));const priorByName=new Map();for(let c of s.candidates){let n=c.rawName||c.name;if(!priorByName.has(n))priorByName.set(n,[]);priorByName.get(n).push(c);}
+ const near=(a,b)=>Math.abs(a-b)<=Math.max(10,Math.min(60,Math.ceil(b*.12)));
+ for(const [name,rs] of groups){
+  let tr=tracks.get(name);
+  let prior=priorByName.get(name)||[];if(!tr&&rs.length===1&&prior.length<2){list.push({name,rank:rs[0],ambiguous:false});continue;}
+  if(!tr){let old=activeStocks.find(x=>x.name===name)?.rank??s.candidates.find(c=>c.name===name)?.rank??rs[0];tr={name,rank:old,secondary:prior.filter(c=>c.rank!==old).map(c=>c.rank),uncertain:false};tracks.set(name,tr);}
+  let close=rs.filter(r=>near(r,tr.rank)),primary=close.length===1&&close[0]===rs[0]&&!tr.uncertain;
+  // If several occurrences could be the earlier primary, do not guess.
+  if(close.length>1||close.length===1&&close[0]!==rs[0]||primary&&tr.secondary.some(r=>near(rs[0],r))){tr.uncertain=true;primary=false;}
+  if(!primary){
+   // Missing primary and a familiar lower homonym: leave the old stock absent, never transfer it.
+   if(tr.uncertain||!rs.every(r=>tr.secondary.some(old=>near(r,old)))){tr.uncertain=true;blocked.add(name);}
+  }else{tr.rank=rs[0];if(rs.length>1)tr.secondary=rs.slice(1);}
+  for(let i=0;i<rs.length;i++){let rank=rs[i];if(primary&&i===0)list.push({name,rank,ambiguous:false,primary:true,rawName:name});else {let n=primary?i+1:i+2,label=name+'（同名 '+n+'）';while(groups.has(label)||list.some(c=>c.name===label))label=name+'（同名 '+(++n)+'）';list.push({name:label,rawName:name,rank,ambiguous:true,duplicate:true});}}
+ }
+ // Tracks survive out-of-board periods for the entire season.
+ s.sameNameTracks=[...tracks.values()];return {list:list.sort((a,b)=>a.rank-b.rank),blocked,tracks};
 }
 export function order(s,u,d,t){tradable(s,d.k,t);p(s,u);const side=d.side;fail(side==='buy'||side==='sell','買賣方向不合法');if(side==='buy')openingAllowed(s,u,t);let q=int(d.q,1,1000000),market=d.type==='market';let price=market?0:int(d.price,1,1e8);if(side==='buy'&&!market)fail(available(s,u)>=q*price,'可用資金不足');if(side==='sell')fail(hold(s,u,d.k)-lockedShares(s,u,d.k)>=q,'可用股票不足');return route(s,{id:id(s),u,k:d.k,side,q,price,t},t,market)}
 // Reduce-only modifications retain time priority. Any price change or quantity increase
@@ -306,132 +395,7 @@ export function amendCondition(s,u,d,t){
 }
 export function revokeCondition(s,u,oid){let c=s.conditions.find(c=>c.id===String(oid)&&c.u===u);fail(c,'無此條件單');fail(c.status==='waiting','條件單已觸發或結束；未成交部分請至一般委託撤單');c.status='cancelled';}
 function runConditions(s,t){for(let c of s.conditions.filter(c=>c.status==='waiting')){let x=get(s,c.k);if(x.status!=='live'||x.ambiguous||x.halt)continue;if(c.trigger.startsWith('rank')&&(!regionFresh(s,stockRegion(x),t)||x.absent))continue;let hit=c.trigger==='above'?x.last!==null&&x.last>=c.target:c.trigger==='below'?x.last!==null&&x.last<=c.target:c.trigger==='rankup'?x.rank&&x.rank<=c.target:x.rank>c.target;if(hit){try{let filled=c.side==='short'?short(s,c.u,c,t):c.side==='cover'?cover(s,c.u,c.k,c.q,t,false,c):order(s,c.u,c,t);let actual=s.conditions.find(v=>v.id===c.id)||c;actual.status=c.type==='market'&&!filled?'failed':'sent';if(actual.status==='failed')actual.error='無可成交委託'}catch(e){c.status='failed';c.error=e.message}}}}
-function defaultShort(s,u,k,t){let a=s.users[u],z=a.short[k];if(!z)return; // delisting: borrow closes with zero claim; no shares returned because issued shares are void.
-a.cash+=z.collateral+z.proceeds;delete a.short[k];}
-function delist(s,x,t){migrateTradePnl(s);syncAchievements(s,t);cancel(s,o=>o.k===x.id);for(let a of s.ipos.filter(a=>a.k===x.id&&a.status==='open')){a.status='cancelled';a.bids=[]}for(let u of Object.keys(s.users)){let a=s.users[u],q=a.hold[x.id]||0,basis=a.basis?.[x.id],z=a.short[x.id];if(q&&Number.isFinite(basis))stockAchievementResult(s,u,x.name,'fan',-q*basis,s.month,t);if(z)stockAchievementResult(s,u,x.name,'anti',z.proceeds,s.month,t);delete s.users[u].hold[x.id];delete s.users[u].basis?.[x.id];defaultShort(s,u,x.id,t);}for(let c of s.conditions.filter(c=>c.k===x.id&&c.status==='waiting'))c.status='cancelled';x.inventory=0;x.loaned=0;x.status='delisted';x.last=0;audit(s,'下市',{k:x.id},t)}
-export function decodeSnapshot(d,region='AP',targetMonth=null){
- region=regionCode(region);let sourceRegion=region==='NA'?'US':region;
- fail(d?.format===1&&d.region===sourceRegion&&d.mode==='standard'&&!d.sample&&Array.isArray(d.names)&&Array.isArray(d.snapshots),'不是該區正式標準快照');
- const valid=v=>Number.isFinite(Date.parse(v?.end))&&Array.isArray(v.ranks)&&Number.isSafeInteger(v.total)&&v.ranks.length>=Math.min(2000,v.total)&&v.consistency==='boundary_checked_not_atomic'&&!v.partial&&!v.rescue&&!v.stale;
- const all=d.snapshots.filter(v=>valid(v)&&(!targetMonth||regionMonth(Date.parse(v.end),region)===targetMonth)).sort((a,b)=>Date.parse(b.end)-Date.parse(a.end)),v=all[0];fail(v,'沒有完整快照');
- const namesOf=v=>v.ranks.slice(0,2000).map(i=>d.names[i]);
- let end=Date.parse(v.end),names=namesOf(v);fail(names.every(n=>typeof n==='string'&&(region!=='AP'||n.length)),'排名索引錯誤');
- const midnight=dayStart(end),prev=all.find(v=>{let p=Date.parse(v.end);return p<midnight&&p>=midnight-24*HOUR&&month(p)===month(end);});
- let previous=null;if(prev){let n=namesOf(prev);if(n.every(x=>typeof x==='string'&&(region!=='AP'||x.length)))previous={end:Date.parse(prev.end),names:n};}
- return {end,season:d.season,names,previous,region};
-}
-function rememberRankClose(s,v){
- const date=taipeiDay(v.end),midnight=dayStart(v.end);
- const inPreviousDay=end=>Number.isFinite(end)&&end>=midnight-24*HOUR&&end<midnight&&snapshotMonth(s,end,v.region||'AP')===s.month;
- if(s.rankBaseline?.date!==date)s.rankBaseline={date,end:null,ranks:{},verified:false};
- let b=s.rankBaseline;
- // A previously processed snapshot preserves the verified primary identity of same-name players.
- if(inPreviousDay(s.source?.end)&&(b.end===null||s.source.end>=b.end)){
-  b.end=s.source.end;b.ranks=Object.fromEntries(s.candidates.filter(c=>!c.ambiguous).map(c=>[c.name,c.rank]));b.verified=true;
- }
- if(v.previous&&inPreviousDay(v.previous.end)&&(b.end===null||v.previous.end>b.end)){
-  let counts=new Map();for(let n of v.previous.names)counts.set(n,(counts.get(n)||0)+1);
-  b.end=v.previous.end;b.ranks=Object.fromEntries(v.previous.names.map((n,i)=>[n,i+1]).filter(([n])=>counts.get(n)===1));b.verified=false;
- }
-}
-export function dailyRankChange(s,x,t){
- let m=marketState(s,stockRegion(x)),b=m.rankBaseline,n=rawStockName(x);
- if(!b||b.date!==taipeiDay(t)||x.absent||x.ambiguous||!owns(b.ranks,n)||(!b.verified&&(m.sameNameTracks||[]).some(y=>y.name===n)))return {previousRank:null,rankChange:null};
- let previousRank=b.ranks[n];return {previousRank,rankChange:previousRank-x.rank};
-}
-// Same-name listings only follow the highest-ranked identified occurrence.
-// A lower homonym is never eligible. Keep the primary's last rank even if absent.
-function sameNameCandidates(s,names){
- const groups=new Map();names.forEach((name,i)=>{if(!name.trim())return;if(!groups.has(name))groups.set(name,[]);groups.get(name).push(i+1);});
- const tracks=new Map((s.sameNameTracks||[]).map(x=>[x.name,x])), blocked=new Set(), list=[];
- const activeStocks=values(s.stocks).filter(x=>['live','ipo'].includes(x.status));const priorByName=new Map();for(let c of s.candidates){let n=c.rawName||c.name;if(!priorByName.has(n))priorByName.set(n,[]);priorByName.get(n).push(c);}
- const near=(a,b)=>Math.abs(a-b)<=Math.max(10,Math.min(60,Math.ceil(b*.12)));
- for(const [name,rs] of groups){
-  let tr=tracks.get(name);
-  let prior=priorByName.get(name)||[];if(!tr&&rs.length===1&&prior.length<2){list.push({name,rank:rs[0],ambiguous:false});continue;}
-  if(!tr){let old=activeStocks.find(x=>x.name===name)?.rank??s.candidates.find(c=>c.name===name)?.rank??rs[0];tr={name,rank:old,secondary:prior.filter(c=>c.rank!==old).map(c=>c.rank),uncertain:false};tracks.set(name,tr);}
-  let close=rs.filter(r=>near(r,tr.rank)),primary=close.length===1&&close[0]===rs[0]&&!tr.uncertain;
-  // If several occurrences could be the earlier primary, do not guess.
-  if(close.length>1||close.length===1&&close[0]!==rs[0]||primary&&tr.secondary.some(r=>near(rs[0],r))){tr.uncertain=true;primary=false;}
-  if(!primary){
-   // Missing primary and a familiar lower homonym: leave the old stock absent, never transfer it.
-   if(tr.uncertain||!rs.every(r=>tr.secondary.some(old=>near(r,old)))){tr.uncertain=true;blocked.add(name);}
-  }else{tr.rank=rs[0];if(rs.length>1)tr.secondary=rs.slice(1);}
-  for(let i=0;i<rs.length;i++){let rank=rs[i];if(primary&&i===0)list.push({name,rank,ambiguous:false,primary:true,rawName:name});else {let n=primary?i+1:i+2,label=name+'（同名 '+n+'）';while(groups.has(label)||list.some(c=>c.name===label))label=name+'（同名 '+(++n)+'）';list.push({name:label,rawName:name,rank,ambiguous:true,duplicate:true});}}
- }
- // Tracks survive out-of-board periods for the entire season.
- s.sameNameTracks=[...tracks.values()];return {list:list.sort((a,b)=>a.rank-b.rank),blocked,tracks};
-}
-export function applySnapshot(s,v,t){
- let region=regionCode(v.region||'AP'),m=marketState(s,region,true);
- fail(v.end<=t+60000&&(t-v.end<=30*60000||s.staggered&&t>=marketCutoff(s,region)&&v.end>=marketCutoff(s,region)-10*60000&&v.end<marketCutoff(s,region)),'快照時間異常或過舊');
- if(snapshotMonth(s,v.end,region)!==s.month||m.source&&v.end<m.source.end)return false;
- let actual=values(s.stocks).filter(x=>stockRegion(x)===region);
- // Local name tracking never sees a listing or a candidate from another region.
- let ctx={...m,month:s.month,staggered:s.staggered,stocks:Object.fromEntries(actual.map(x=>[x.id,{...x,name:rawStockName(x)}]))};
- rememberRankClose(ctx,v);m.rankBaseline=ctx.rankBaseline;
- if(m.source&&v.end===m.source.end&&m.sameNameTracks){m.sourceError='';return false;}
- let {list,blocked,tracks}=sameNameCandidates(ctx,v.names);m.candidates=list;m.sameNameTracks=ctx.sameNameTracks;
- let ranks=new Map(list.filter(c=>!c.ambiguous).map(c=>[c.name,c.rank]));
- for(let x of actual.filter(x=>['live','ipo'].includes(x.status))){
-  let name=rawStockName(x);
-  if(blocked.has(name)){x.ambiguous=true;x.missing=0;cancel(s,o=>o.k===x.id);continue;}
-  if(x.ambiguous&&!tracks.has(name))continue;
-  if(ranks.has(name)){x.ambiguous=false;x.rank=ranks.get(name);x.missing=0;x.absent=false;}
-  else{if(x.ambiguous)continue;x.absent=true;if(m.source&&v.end-m.source.end<=10*60000)x.missing=(x.missing||0)+(v.end-m.source.end);else x.missing=0;if(x.missing>=HOUR)delist(s,x,t);}
- }
- m.source={end:v.end,season:v.season};m.sourceError='';return true;
-}
-// Cap the payout coefficient; it never distributes more than the existing pool.
-export const settlementRate=(pool,denom)=>denom>0?Math.min(SETTLEMENT_CAP,pool/denom):0;
-const held=(s,k)=>sum(values(s.users).map(a=>a.hold[k]||0));
-export function expected(s,k,r=null){let x=get(s,k);if(x.status==='delisted'||x.status==='settled')return 0;if(r===null&&(x.absent||x.ambiguous))return 0;let w=weight(r??x.rank);if(!w)return 0;let total=sum(values(s.stocks).filter(y=>y.status==='live'||y.status==='ipo').map(y=>held(s,y.id)*(y.id===k?w:y.absent||y.ambiguous?0:weight(y.rank))));return settlementRate(s.pool,total||w)*w;}
-function liquidation(s,u,k){let q=hold(s,u,k),total=0;for(let o of book(s,k,'buy').filter(o=>o.u!==u)){let n=Math.min(q,o.q);total+=n*o.price;q-=n;if(!q)break;}return total;}
-export const CREDIT_RATE=.01,FINANCE_RATE=.005,MARGIN_GRACE=15*60000;
-const DAY=24*HOUR;
-const due=l=>l?l.principal+l.interest:0;
-const loans=a=>[a.creditLoan,...Object.values(a.financeLoans||{})].filter(Boolean);
-export const bankDebt=a=>sum(loans(a).map(due));
-export function migrateBank(s,t){
- if(s.bankVersion===1)return;
- s.bankVersion=1;s.bank=Object.keys(s.users).length*MILLION;s.issued+=s.bank;s.bankLoss=0;
- for(let [u,a] of Object.entries(s.users)){
-  a.creditLoan=null;a.financeLoans={};a.rescueFunding=0;a.marginCall=null;
-  let records=s.audit.filter(e=>e.action==='破產'&&e.details?.u===u);
-  a.bankruptcies=Math.max(a.bankrupt?1:0,records.filter(e=>month(e.t)===s.month).length);
-  s.accounts[u].bankruptcies=Math.max(a.bankruptcies,records.length,s.accounts[u].bankruptcies||0);
- }
- audit(s,'銀行設立',{capital:s.bank},t);
-}
-function accrue(l,rate,t){
- if(!l)return;let elapsed=Math.max(0,t-l.last);if(!elapsed)return;
- let accrued=l.principal*rate*elapsed/DAY+(l.carry||0),n=Math.floor(accrued);
- l.interest+=n;l.carry=accrued-n;l.last=t;
-}
-export function accrueBank(s,t){t=Math.min(t,seasonEnd(s));for(let a of values(s.users)){accrue(a.creditLoan,CREDIT_RATE,t);for(let l of Object.values(a.financeLoans||{}))accrue(l,FINANCE_RATE,t);}}
-function newLoan(t){return {principal:0,interest:0,carry:0,last:t};}
-function payLoan(s,u,l,amount){
- if(!l||amount<=0)return 0;
- let n=Math.min(due(l),Math.floor(amount),Math.max(0,available(s,u)));
- let interest=Math.min(n,l.interest);l.interest-=interest;l.principal-=n-interest;
- s.users[u].cash-=n;s.bank+=n;return n;
-}
-function trimLoans(a){if(a.creditLoan&&!due(a.creditLoan))a.creditLoan=null;for(let [k,l] of Object.entries(a.financeLoans||{}))if(!due(l))delete a.financeLoans[k];}
-function payAll(s,u,amount){let a=s.users[u],paid=0;for(let l of loans(a)){paid+=payLoan(s,u,l,amount-paid);if(paid>=amount)break;}trimLoans(a);return paid;}
-function repayOnSale(s,u,k,amount,t){
- let a=s.users[u],l=a.financeLoans?.[k];if(!l)return;
- accrue(l,FINANCE_RATE,Math.min(t,seasonEnd(s)));payLoan(s,u,l,amount);
- l.shares=Math.min(l.shares,a.hold[k]||0);trimLoans(a);
-}
-function collateralPrice(s,k,t){let x=get(s,k);if(x.absent||x.ambiguous||x.status!=='live')return 0;return Math.min(x.last??mark(s,k,t),mark(s,k,t));}
-function safeEquity(s,u,t){
- let a=s.users[u],net=a.cash-bankDebt(a);
- for(let [k,q] of Object.entries(a.hold))net+=q*collateralPrice(s,k,t);
- for(let [k,z] of Object.entries(a.short)){let x=get(s,k);net+=z.collateral+z.proceeds-z.q*Math.max(mark(s,k,t),x.last??0);}
- return net;
-}
 export function creditLimit(s,u,t){let a=s.users[u];return Math.max(0,Math.min(s.bank,Math.floor(Math.max(0,safeEquity(s,u,t))*.5)-due(a.creditLoan)));}
-function openingAllowed(s,u,t){if(hasFrozen(s,u,t))fail(assets(s,u,t).equity>0,'休市凍結部位待結算，資產不足不可新增部位');let c=s.users[u]?.marginCall;fail(!c||t<c.deadline,'追繳逾期，請先還款或平倉');}
 export function borrowCredit(s,u,amount,t){
  eligible(s,t);let a=p(s,u);accrueBank(s,t);fail(!a.marginCall,'追繳中不可新增借貸');amount=int(amount);
  fail(amount<=creditLimit(s,u,t),'信貸額度或銀行資金不足');a.creditLoan??=newLoan(t);a.creditLoan.principal+=amount;a.cash+=amount;s.bank-=amount;audit(s,'信貸',{u,amount},t);
@@ -515,27 +479,102 @@ export function revive(s,u,t){
  if(a.daily){a.daily.base+=MILLION;a.daily.last=MILLION;a.daily.lastTime=t;}
  audit(s,'破產復活',{u,issued:MILLION,rescueFunding:a.rescueFunding},t);
 }
-export function assets(s,u,t=Date.now()){
- let a=s.users[u],equity=a.cash,liquid=a.cash,unrealizedPnl=0,missingCost=false;
- let longPnl={},shortPnl={};
- for(let [k,q] of Object.entries(a.hold)){
-  let x=get(s,k),price=x.last??mark(s,k,t),basis=a.basis?.[k];
-  equity+=q*price;liquid+=liquidation(s,u,k);
-  let pnl=Number.isFinite(basis)?q*(price-basis):null;
-  longPnl[k]={price,pnl};if(pnl===null)missingCost=true;else unrealizedPnl+=pnl;
- }
- for(let [k,z] of Object.entries(a.short)){
-  let price=mark(s,k,t),pnl=z.proceeds-z.q*price;
-  shortPnl[k]={price,pnl};unrealizedPnl+=pnl;
-  equity+=z.collateral+pnl;let q=z.q,cost=0;
-  for(let o of book(s,k,'sell').filter(o=>o.u!==u)){let n=Math.min(q,o.q);cost+=n*o.price;q-=n;if(!q)break;}
-  liquid+=z.collateral+z.proceeds-cost-q*price;
- }
- let debt=bankDebt(a);return {grossEquity:equity,equity:equity-debt,liquid:liquid-debt,debt,unrealizedPnl:missingCost?null:unrealizedPnl,longPnl,shortPnl};
-}
-const hasFrozen=(s,u,t)=>s.staggered&&[...Object.keys(s.users[u].hold),...Object.keys(s.users[u].short)].some(k=>!marketOpen(s,stockRegion(s.stocks[k]),t));
 function bankrupt(s,u,t){if(hasFrozen(s,u,t))return;let a=s.users[u];cancel(s,o=>o.u===u);for(let i of s.ipos)i.bids=i.bids.filter(b=>b.u!==u);for(let c of s.conditions.filter(c=>c.u===u&&c.status==='waiting'))c.status='cancelled';payAll(s,u,a.cash);writeOff(s,u,t);s.mm+=a.cash; a.cash=0;for(let [k,q] of Object.entries(a.hold))move(s,'mm',k,q);a.hold={};a.basis={};for(let [k,z] of Object.entries(a.short)){s.mm+=z.collateral+z.proceeds;let x=get(s,k);x.loaned-=z.q;audit(s,'借券違約',{u,k,shares:z.q},t);}a.short={};logBankruptcy(s,u,t);}
 function risk(s,t){for(let [u,a] of Object.entries(s.users)){if(a.bankrupt)continue;for(let [k,z] of Object.entries(a.short)){let x=get(s,k);if(x.status!=='live'||x.halt||x.ambiguous||!marketOpen(s,stockRegion(x),t))continue;if(z.forced||mark(s,k,t)*z.q-z.proceeds>=.75*z.collateral){z.forced=true;cancel(s,o=>o.u===u);cover(s,u,k,z.q,t,true);if(a.short[k]&&available(s,u)===0){for(let [lk,lq] of Object.entries(a.hold)){let lx=get(s,lk);if(lx.status==='live'&&!lx.ambiguous&&!lx.halt&&marketOpen(s,stockRegion(lx),t))route(s,{id:id(s),u,k:lk,side:'sell',q:lq,price:0,t},t,true);}if(a.short[k])cover(s,u,k,a.short[k].q,t,true);}}}if(Object.keys(a.short).length&&assets(s,u,t).equity<=0)bankrupt(s,u,t);}}
+const STOCK_ACHIEVEMENT=100000,SHAREHOLDER_PERCENT=20;
+const WEALTH_TITLES=[[2000000,'百萬富翁'],[5000000,'股市大亨'],[10000000,'資本巨獸'],[50000000,'華爾街之王']];
+const BANKRUPT_TITLES=[[1,'破產新手'],[3,'韭菜之王'],[5,'破產常客'],[10,'不死韭菜']];
+function achievementBook(account){return account.achievementBook??={peak:0,stocks:{}};}
+function rememberAchievementName(s,name){if(typeof name==='string'&&name.length&&!s.achievementNames.includes(name))s.achievementNames.push(name);}
+function stockAchievementResult(s,u,name,kind,pnl,season,t){
+ if(!s.accounts[u]||typeof name!=='string'||!Number.isFinite(pnl))return;
+ rememberAchievementName(s,name);let a=achievementBook(s.accounts[u]),key=kind+':'+name;
+ let z=a.stocks[key]??={best:0,net:0,month:season,earnedAt:null};
+ if(z.month!==season){z.month=season;z.net=0;}
+ z.net+=pnl;z.best=Math.max(z.best,z.net);
+ if(z.best>=STOCK_ACHIEVEMENT-1e-7&&z.earnedAt===null)z.earnedAt=t;
+}
+function achievementTrade(s,v,stockNames,season){
+ let name=stockNames[v.k];if(!name)return;
+ if(Number.isFinite(v.sellerPnl)&&v.kind!=='short'&&v.kind!=='short/cover')stockAchievementResult(s,v.seller,name,'fan',v.sellerPnl,season,v.t);
+ if(Number.isFinite(v.buyerPnl)&&!v.buyerPnlEstimated&&(v.kind==='cover'||v.kind==='short/cover'))stockAchievementResult(s,v.buyer,name,'anti',v.buyerPnl,season,v.t);
+}
+export function syncAchievements(s,t){
+ if(s.achievementVersion!==1){
+  s.achievementVersion=1;s.achievementNames=[];s.achievementCursor=0;
+  for(let h of s.history){
+   if(s.month!==TEST_MONTH&&h.month===TEST_MONTH)continue;
+   for(let k of Object.keys(h.rates||{}))rememberAchievementName(s,h.stockNames?.[k]);
+   for(let v of h.tradeLog||[])achievementTrade(s,v,h.stockNames||{},h.month);
+   for(let r of h.results||[]){if(s.accounts[r.u]){let a=achievementBook(s.accounts[r.u]);a.peak=Math.max(a.peak,r.score??r.cash??0);}}
+  }
+ }
+ for(let x of values(s.stocks))if(['live','delisted','settled'].includes(x.status))rememberAchievementName(s,x.name);
+ if(s.achievementCursor!==s.trades.length){
+  let names=Object.fromEntries(values(s.stocks).map(x=>[x.id,x.name]));
+  for(let v of s.trades.slice(s.achievementCursor))achievementTrade(s,v,names,s.month);
+  s.achievementCursor=s.trades.length;
+ }
+ for(let [u,a] of Object.entries(s.users)){
+  let b=achievementBook(s.accounts[u]);b.peak=Math.max(b.peak,assets(s,u,t).equity-(a.rescueFunding||0));
+  for(let [k,q] of Object.entries(a.hold)){
+   let x=s.stocks[k];if(!x||x.status!=='live'||x.ambiguous||x.supply<=0||q<=0)continue;
+   let key='shareholder:'+x.name,z=b.stocks[key]??={best:0,earnedAt:null};
+   z.best=Math.max(z.best,100*q/x.supply);
+   if(z.best>=SHAREHOLDER_PERCENT-1e-9&&z.earnedAt===null)z.earnedAt=t;
+  }
+ }
+}
+function achievementRows(s,u){
+ let account=s.accounts[u],b=account?.achievementBook||{peak:0,stocks:{}},rows=[];
+ for(let [target,title] of WEALTH_TITLES)rows.push({id:'wealth:'+target,title,category:'wealth',target,progress:b.peak||0,condition:'生涯最高競賽資產達 '+target.toLocaleString('en-US'),unlocked:(b.peak||0)>=target});
+ for(let [target,title] of BANKRUPT_TITLES)rows.push({id:'bankrupt:'+target,title,category:'bankrupt',target,progress:account?.bankruptcies||0,condition:'生涯累計破產 '+target+' 次',unlocked:(account?.bankruptcies||0)>=target});
+ for(let name of (s.achievementNames||[]).slice().sort((a,b)=>a.localeCompare(b)))for(let kind of ['fan','anti','shareholder']){
+  let id=kind+':'+name,z=b.stocks[id],direction=kind==='fan'?'做多':'放空';
+  rows.push({id,title:name+(kind==='fan'?'的粉絲':kind==='anti'?'的黑粉':'的大股東'),category:kind,name,target:kind==='shareholder'?SHAREHOLDER_PERCENT:STOCK_ACHIEVEMENT,progress:z?.best||0,condition:kind==='shareholder'?'實際持有 '+name+' 發行股數的 20%':'任一賽季 '+direction+' '+name+' 的累計已實現淨獲利達 100,000',unlocked:z?.earnedAt!=null,earnedAt:z?.earnedAt??null});
+ }
+ return rows;
+}
+function equippedTitle(s,u){let selected=s.accounts[u]?.activeTitle;if(!selected)return null;return achievementRows(s,u).find(r=>r.id===selected&&r.unlocked)?.title??null;}
+export function selectTitle(s,u,title,t){
+ fail(s.accounts[u],'請先登入');syncAchievements(s,t);title=String(title??'');
+ fail(!title||achievementRows(s,u).some(r=>r.id===title&&r.unlocked),'尚未解鎖該稱號');
+ s.accounts[u].activeTitle=title||null;
+}
+// Persist the previous observed closing equity in Taipei time. Existing accounts
+// get a baseline on first observation after upgrade; no historical prices are invented.
+export function recordDaily(s,t){
+ const date=new Date(t+8*HOUR).toISOString().slice(0,10);
+ for(let [u,a] of Object.entries(s.users)){
+  let equity=assets(s,u,t).equity;let d=a.daily;
+  if(!d)a.daily={date,base:equity,baseTime:t,last:equity,lastTime:t,history:[]};
+  else if(d.date!==date){d.history??=[];d.history.push({date:d.date,base:d.base,baseTime:d.baseTime??null,close:d.last,pnl:d.last-d.base});d.date=date;d.base=d.last;d.baseTime=d.lastTime??null;d.last=equity;d.lastTime=t;}
+  else{if(d.last!==equity||!d.lastTime||Math.floor(t/STEP)!==Math.floor(d.lastTime/STEP))d.lastTime=t;d.last=equity;}
+ }
+}
+function defaultShort(s,u,k,t){let a=s.users[u],z=a.short[k];if(!z)return; // delisting: borrow closes with zero claim; no shares returned because issued shares are void.
+a.cash+=z.collateral+z.proceeds;delete a.short[k];}
+function delist(s,x,t){migrateTradePnl(s);syncAchievements(s,t);cancel(s,o=>o.k===x.id);for(let a of s.ipos.filter(a=>a.k===x.id&&a.status==='open')){a.status='cancelled';a.bids=[]}for(let u of Object.keys(s.users)){let a=s.users[u],q=a.hold[x.id]||0,basis=a.basis?.[x.id],z=a.short[x.id];if(q&&Number.isFinite(basis))stockAchievementResult(s,u,x.name,'fan',-q*basis,s.month,t);if(z)stockAchievementResult(s,u,x.name,'anti',z.proceeds,s.month,t);delete s.users[u].hold[x.id];delete s.users[u].basis?.[x.id];defaultShort(s,u,x.id,t);}for(let c of s.conditions.filter(c=>c.k===x.id&&c.status==='waiting'))c.status='cancelled';x.inventory=0;x.loaned=0;x.status='delisted';x.last=0;audit(s,'下市',{k:x.id},t)}
+export function applySnapshot(s,v,t){
+ let region=regionCode(v.region||'AP'),m=marketState(s,region,true);
+ fail(v.end<=t+60000&&(t-v.end<=30*60000||s.staggered&&t>=marketCutoff(s,region)&&v.end>=marketCutoff(s,region)-10*60000&&v.end<marketCutoff(s,region)),'快照時間異常或過舊');
+ if(snapshotMonth(s,v.end,region)!==s.month||m.source&&v.end<m.source.end)return false;
+ let actual=values(s.stocks).filter(x=>stockRegion(x)===region);
+ // Local name tracking never sees a listing or a candidate from another region.
+ let ctx={...m,month:s.month,staggered:s.staggered,stocks:Object.fromEntries(actual.map(x=>[x.id,{...x,name:rawStockName(x)}]))};
+ rememberRankClose(ctx,v);m.rankBaseline=ctx.rankBaseline;
+ if(m.source&&v.end===m.source.end&&m.sameNameTracks){m.sourceError='';return false;}
+ let {list,blocked,tracks}=sameNameCandidates(ctx,v.names);m.candidates=list;m.sameNameTracks=ctx.sameNameTracks;
+ let ranks=new Map(list.filter(c=>!c.ambiguous).map(c=>[c.name,c.rank]));
+ for(let x of actual.filter(x=>['live','ipo'].includes(x.status))){
+  let name=rawStockName(x);
+  if(blocked.has(name)){x.ambiguous=true;x.missing=0;cancel(s,o=>o.k===x.id);continue;}
+  if(x.ambiguous&&!tracks.has(name))continue;
+  if(ranks.has(name)){x.ambiguous=false;x.rank=ranks.get(name);x.missing=0;x.absent=false;}
+  else{if(x.ambiguous)continue;x.absent=true;if(m.source&&v.end-m.source.end<=10*60000)x.missing=(x.missing||0)+(v.end-m.source.end);else x.missing=0;if(x.missing>=HOUR)delist(s,x,t);}
+ }
+ m.source={end:v.end,season:v.season};m.sourceError='';return true;
+}
 // Settle against a single frozen set of prices, never the last traded price.
 export function settle(s,t,force=false){
  if(s.settled)return;
@@ -597,16 +636,16 @@ export function settle(s,t,force=false){
  for(let x of values(s.stocks)){x.status=x.status==='delisted'?'delisted':'settled';x.inventory=0;x.loaned=0;}
  s.settled=true;audit(s,'月底結算',{month:s.month},t);assertState(s);
 }
-// Persist the previous observed closing equity in Taipei time. Existing accounts
-// get a baseline on first observation after upgrade; no historical prices are invented.
-export function recordDaily(s,t){
- const date=new Date(t+8*HOUR).toISOString().slice(0,10);
+export function migrateBank(s,t){
+ if(s.bankVersion===1)return;
+ s.bankVersion=1;s.bank=Object.keys(s.users).length*MILLION;s.issued+=s.bank;s.bankLoss=0;
  for(let [u,a] of Object.entries(s.users)){
-  let equity=assets(s,u,t).equity;let d=a.daily;
-  if(!d)a.daily={date,base:equity,baseTime:t,last:equity,lastTime:t,history:[]};
-  else if(d.date!==date){d.history??=[];d.history.push({date:d.date,base:d.base,baseTime:d.baseTime??null,close:d.last,pnl:d.last-d.base});d.date=date;d.base=d.last;d.baseTime=d.lastTime??null;d.last=equity;d.lastTime=t;}
-  else{if(d.last!==equity||!d.lastTime||Math.floor(t/STEP)!==Math.floor(d.lastTime/STEP))d.lastTime=t;d.last=equity;}
+  a.creditLoan=null;a.financeLoans={};a.rescueFunding=0;a.marginCall=null;
+  let records=s.audit.filter(e=>e.action==='破產'&&e.details?.u===u);
+  a.bankruptcies=Math.max(a.bankrupt?1:0,records.filter(e=>month(e.t)===s.month).length);
+  s.accounts[u].bankruptcies=Math.max(a.bankruptcies,records.length,s.accounts[u].bankruptcies||0);
  }
+ audit(s,'銀行設立',{capital:s.bank},t);
 }
 export function backfillTradePnl(trades){
  const long=new Map(),short=new Map();
@@ -631,67 +670,6 @@ export function backfillTradePnl(trades){
 }
 export function migrateTradePnl(s){if(s.pnlVersion===1)return;backfillTradePnl(s.trades);for(let m of s.history)if(m.tradeLog)backfillTradePnl(m.tradeLog);s.pnlVersion=1;}
 // Achievements are account-level; they neither issue money nor modify market rules.
-const STOCK_ACHIEVEMENT=100000,SHAREHOLDER_PERCENT=20;
-const WEALTH_TITLES=[[2000000,'百萬富翁'],[5000000,'股市大亨'],[10000000,'資本巨獸'],[50000000,'華爾街之王']];
-const BANKRUPT_TITLES=[[1,'破產新手'],[3,'韭菜之王'],[5,'破產常客'],[10,'不死韭菜']];
-function achievementBook(account){return account.achievementBook??={peak:0,stocks:{}};}
-function rememberAchievementName(s,name){if(typeof name==='string'&&name.length&&!s.achievementNames.includes(name))s.achievementNames.push(name);}
-function stockAchievementResult(s,u,name,kind,pnl,season,t){
- if(!s.accounts[u]||typeof name!=='string'||!Number.isFinite(pnl))return;
- rememberAchievementName(s,name);let a=achievementBook(s.accounts[u]),key=kind+':'+name;
- let z=a.stocks[key]??={best:0,net:0,month:season,earnedAt:null};
- if(z.month!==season){z.month=season;z.net=0;}
- z.net+=pnl;z.best=Math.max(z.best,z.net);
- if(z.best>=STOCK_ACHIEVEMENT-1e-7&&z.earnedAt===null)z.earnedAt=t;
-}
-function achievementTrade(s,v,stockNames,season){
- let name=stockNames[v.k];if(!name)return;
- if(Number.isFinite(v.sellerPnl)&&v.kind!=='short'&&v.kind!=='short/cover')stockAchievementResult(s,v.seller,name,'fan',v.sellerPnl,season,v.t);
- if(Number.isFinite(v.buyerPnl)&&!v.buyerPnlEstimated&&(v.kind==='cover'||v.kind==='short/cover'))stockAchievementResult(s,v.buyer,name,'anti',v.buyerPnl,season,v.t);
-}
-export function syncAchievements(s,t){
- if(s.achievementVersion!==1){
-  s.achievementVersion=1;s.achievementNames=[];s.achievementCursor=0;
-  for(let h of s.history){
-   if(s.month!==TEST_MONTH&&h.month===TEST_MONTH)continue;
-   for(let k of Object.keys(h.rates||{}))rememberAchievementName(s,h.stockNames?.[k]);
-   for(let v of h.tradeLog||[])achievementTrade(s,v,h.stockNames||{},h.month);
-   for(let r of h.results||[]){if(s.accounts[r.u]){let a=achievementBook(s.accounts[r.u]);a.peak=Math.max(a.peak,r.score??r.cash??0);}}
-  }
- }
- for(let x of values(s.stocks))if(['live','delisted','settled'].includes(x.status))rememberAchievementName(s,x.name);
- if(s.achievementCursor!==s.trades.length){
-  let names=Object.fromEntries(values(s.stocks).map(x=>[x.id,x.name]));
-  for(let v of s.trades.slice(s.achievementCursor))achievementTrade(s,v,names,s.month);
-  s.achievementCursor=s.trades.length;
- }
- for(let [u,a] of Object.entries(s.users)){
-  let b=achievementBook(s.accounts[u]);b.peak=Math.max(b.peak,assets(s,u,t).equity-(a.rescueFunding||0));
-  for(let [k,q] of Object.entries(a.hold)){
-   let x=s.stocks[k];if(!x||x.status!=='live'||x.ambiguous||x.supply<=0||q<=0)continue;
-   let key='shareholder:'+x.name,z=b.stocks[key]??={best:0,earnedAt:null};
-   z.best=Math.max(z.best,100*q/x.supply);
-   if(z.best>=SHAREHOLDER_PERCENT-1e-9&&z.earnedAt===null)z.earnedAt=t;
-  }
- }
-}
-function achievementRows(s,u){
- let account=s.accounts[u],b=account?.achievementBook||{peak:0,stocks:{}},rows=[];
- for(let [target,title] of WEALTH_TITLES)rows.push({id:'wealth:'+target,title,category:'wealth',target,progress:b.peak||0,condition:'生涯最高競賽資產達 '+target.toLocaleString('en-US'),unlocked:(b.peak||0)>=target});
- for(let [target,title] of BANKRUPT_TITLES)rows.push({id:'bankrupt:'+target,title,category:'bankrupt',target,progress:account?.bankruptcies||0,condition:'生涯累計破產 '+target+' 次',unlocked:(account?.bankruptcies||0)>=target});
- for(let name of (s.achievementNames||[]).slice().sort((a,b)=>a.localeCompare(b)))for(let kind of ['fan','anti','shareholder']){
-  let id=kind+':'+name,z=b.stocks[id],direction=kind==='fan'?'做多':'放空';
-  rows.push({id,title:name+(kind==='fan'?'的粉絲':kind==='anti'?'的黑粉':'的大股東'),category:kind,name,target:kind==='shareholder'?SHAREHOLDER_PERCENT:STOCK_ACHIEVEMENT,progress:z?.best||0,condition:kind==='shareholder'?'實際持有 '+name+' 發行股數的 20%':'任一賽季 '+direction+' '+name+' 的累計已實現淨獲利達 100,000',unlocked:z?.earnedAt!=null,earnedAt:z?.earnedAt??null});
- }
- return rows;
-}
-function equippedTitle(s,u){let selected=s.accounts[u]?.activeTitle;if(!selected)return null;return achievementRows(s,u).find(r=>r.id===selected&&r.unlocked)?.title??null;}
-export function selectTitle(s,u,title,t){
- fail(s.accounts[u],'請先登入');syncAchievements(s,t);title=String(title??'');
- fail(!title||achievementRows(s,u).some(r=>r.id===title&&r.unlocked),'尚未解鎖該稱號');
- s.accounts[u].activeTitle=title||null;
-}
-export const TEST_PURGE_AT=Date.parse('2027-01-01T17:00:00+08:00');
 function isolateTestRecords(s,t){
  if(s.month===TEST_MONTH||s.testIsolationVersion===1)return;
  // Upgrade an already-rolled-over database without touching current-season money, holdings or credentials.
@@ -709,14 +687,6 @@ function purgeTestRecords(s,t){
  s.audit=s.audit.filter(e=>e.t>=cutoff(TEST_MONTH)&&e.details?.month!==TEST_MONTH);
  s.testPurged=true;
  audit(s,'測試賽季紀錄清除',{month:TEST_MONTH},t);
-}
-function newSeason(s,t){
- let old=s.month,next=fresh(t);
- Object.assign(next,{accounts:s.accounts,history:s.history,audit:s.audit,seq:s.seq,pnlVersion:1,achievementVersion:1,achievementCursor:0,achievementNames:s.achievementNames,testIsolationVersion:s.testIsolationVersion,testPurged:s.testPurged});
- for(let u of Object.keys(next.accounts))credit(next,u);
- if(old===TEST_MONTH){next.testIsolationVersion=0;isolateTestRecords(next,t);}
- audit(next,'新賽季',{from:old,month:next.month},t);
- purgeTestRecords(next,t);Object.assign(s,next);
 }
 // One-off test-only launch: never bypass IPO rules in an official season.
 export function listTestRegionalTop100(s,t){
@@ -768,43 +738,14 @@ export function tick(s,t,{force=false}={}){
  if(!s.paused){cancel(s,o=>o.u==='mm'&&!regionFresh(s,stockRegion(s.stocks[o.k]),t));if(t-s.lastQuote>=QUOTE_STEP)quote(s,t);runConditions(s,t);risk(s,t);bankRisk(s,t);ensureBackstop(s,t);}
  recordDaily(s,t);syncAchievements(s,t);
 }
-export function assertState(s){for(let old of Object.values(s.trailing||{}))assertState(old);let total=s.mm+s.pool+(s.bank||0)+sum(values(s.users).map(a=>a.cash+sum(values(a.short).map(z=>z.collateral+z.proceeds))));fail(total===s.issued,'資金帳本不平衡 '+total+' / '+s.issued);fail(s.mm>=0&&s.pool>=0&&(s.bank||0)>=0&&available(s,'mm')>=0,'系統資金不足');for(let [u,a] of Object.entries(s.users)){fail(a.cash>=0&&available(s,u)>=0,'玩家資金不足');for(let l of loans(a))fail(Number.isSafeInteger(l.principal)&&l.principal>=0&&Number.isSafeInteger(l.interest)&&l.interest>=0,'銀行貸款帳本不平衡');for(let [k,q] of Object.entries(a.hold))fail(q>=0&&lockedShares(s,u,k)<=q,'玩家股票不足');for(let [k,z] of Object.entries(a.short)){let os=coverOrders(s,u,k);fail(sum(os.map(o=>o.q))<=z.q&&sum(os.map(o=>o.c))<=z.collateral&&sum(os.map(o=>o.p))<=z.proceeds,'回補鎖定額不平衡');}for(let o of active(s).filter(o=>o.u===u&&o.kind==='cover'))fail(!!a.short[o.k],'回補委託無空單');}for(let x of values(s.stocks).filter(x=>['live','ipo'].includes(x.status))){fail(x.inventory>=0&&lockedShares(s,'mm',x.id)+borrowReserved(s,x.id)<=x.inventory,'造市庫存不足');fail(x.inventory+sum(values(s.users).map(a=>a.hold[x.id]||0))===x.supply,'股票帳本不平衡');fail(x.loaned===sum(values(s.users).map(a=>a.short[x.id]?.q||0)),'借券帳本不平衡');}}
-export const publicTrade=({buyOrder,sellOrder,...t})=>t;
-// Last actual trade before today's Taipei midnight is the prior closing price.
-export function previousCloses(s,t){
- const midnight=dayStart(t);
- const result=new Map();
- for(let i=s.trades.length-1;i>=0;i--){let trade=s.trades[i];if(trade.t<midnight&&!result.has(trade.k)&&Number.isFinite(trade.price)&&trade.price>0)result.set(trade.k,trade.price);}
- return result;
+function newSeason(s,t){
+ let old=s.month,next=fresh(t);
+ Object.assign(next,{accounts:s.accounts,history:s.history,audit:s.audit,seq:s.seq,pnlVersion:1,achievementVersion:1,achievementCursor:0,achievementNames:s.achievementNames,testIsolationVersion:s.testIsolationVersion,testPurged:s.testPurged});
+ for(let u of Object.keys(next.accounts))credit(next,u);
+ if(old===TEST_MONTH){next.testIsolationVersion=0;isolateTestRecords(next,t);}
+ audit(next,'新賽季',{from:old,month:next.month},t);
+ purgeTestRecords(next,t);Object.assign(s,next);
 }
-export function dailyPriceChange(stock,previousClose){
- const hasPrevious=Number.isFinite(previousClose)&&previousClose>0,hasTrade=Number.isFinite(stock.last);
- if(!hasPrevious||!hasTrade)return {previousClose:hasPrevious?previousClose:null,dailyChange:null,dailyChangePct:null};
- let change=stock.last-previousClose;
- return {previousClose,dailyChange:change,dailyChangePct:change/previousClose*100};
-}
-export function todayRealized(s,t){
- const result=new Map(),midnight=dayStart(t);
- const add=(u,pnl)=>{if(u==='mm')return;let r=result.get(u)||{total:0,missing:false};if(Number.isFinite(pnl))r.total+=pnl;else r.missing=true;result.set(u,r);};
- for(let i=s.trades.length-1;i>=0;i--){let trade=s.trades[i];if(trade.t<midnight||trade.t>t)continue;
-  if(trade.kind==='cover'||trade.kind==='short/cover')add(trade.buyer,trade.buyerPnl);
-  if(trade.kind!=='short'&&trade.kind!=='short/cover'&&trade.kind!=='IPO')add(trade.seller,trade.sellerPnl);
- }
- return result;
-}
-export function view(s,u,t){let accounts=Object.fromEntries(Object.entries(s.accounts).map(([id,a])=>[id,a.name]));accounts.mm='造市商';let closes=previousCloses(s,t),realized=todayRealized(s,t);let stocks=values(s.stocks).map(x=>({...x,region:stockRegion(x),rawName:rawStockName(x),...dailyPriceChange(x,closes.get(x.id)),...dailyRankChange(s,x,t),reference:mark(s,x.id,t),expected:expected(s,x.id),book:Object.fromEntries(['buy','sell'].map(side=>{let levels={};for(let o of book(s,x.id,side))levels[o.price]=(levels[o.price]||0)+o.q;return [side,Object.entries(levels).map(([price,q])=>({price:+price,q})).sort((a,b)=>side==='buy'?b.price-a.price:a.price-b.price).slice(0,20)]}))}));let users=Object.entries(s.users).map(([id,a])=>{let value=assets(s,id,t),base=a.daily?.base??value.equity;return {id,name:accounts[id],title:equippedTitle(s,id),...a,...value,score:value.equity-(a.rescueFunding||0),lifetimeBankruptcies:s.accounts[id].bankruptcies||0,creditLimit:id===u?creditLimit(s,id,t):undefined,dailyPnl:value.equity-base,dailyBase:base,dailyRealizedPnl:realized.get(id)?.missing?null:realized.get(id)?.total??0,available:available(s,id)}}).sort((a,b)=>b.score-a.score||b.equity-a.equity);return {month:s.month,cutoff:seasonEnd(s),test:s.month===TEST_MONTH,paused:s.paused,settled:s.settled,source:s.source,error:s.sourceError,markets:Object.fromEntries(REGIONS.map(r=>{let m=marketState(s,r);return [r,{source:m.source,error:m.sourceError,fresh:regionFresh(s,r,t),open:marketOpen(s,r,t),cutoff:marketCutoff(s,r),convergence:convergence(s,t,r),opens:Date.parse(s.month+'-01T00:00:00+08:00')+(s.staggered?REGION_OFFSET[r]:0)}]})),mm:s.mm,pool:s.pool,bank:s.bank,bankLoss:s.bankLoss,issued:s.issued,accounts,stocks,candidates:REGIONS.flatMap(r=>marketState(s,r).candidates.filter(c=>c.rank<=500).map(c=>({...c,region:r,ipoFloor:ipoFloor(c.rank)}))),ipos:s.ipos.map(a=>ipoView(s,a,u)),users,u,achievements:achievementRows(s,u),activeTitle:s.accounts[u]?.activeTitle??null,orders:u?s.orders.filter(o=>o.u===u):[],conditions:u?s.conditions.filter(c=>c.u===u):[],trades:s.trades.slice(-200).reverse().map(publicTrade),myTrades:u?s.trades.filter(t=>t.buyer===u||t.seller===u).slice(-100).reverse().map(publicTrade):[],history:s.history.filter(m=>m.month!==TEST_MONTH||s.staggered||t<TEST_PURGE_AT).map(({tradeLog,...m})=>m),now:t,settlementCap:SETTLEMENT_CAP,convergence:convergence(s,t),settings:s.settings};}
-export function admin(s,d,t){switch(d.action){case'inject':{let n=int(d.amount,-1e10,1e10);fail(s.mm+n>=0,'資金不足');cancel(s,o=>o.u==='mm');s.mm+=n;s.issued+=n;break}case'pool':{let n=int(d.amount,-1e10,1e10);fail(s.pool+n>=0,'資金不足');s.pool+=n;s.issued+=n;break}case'pause':s.paused=!!d.value;cancel(s,o=>o.u==='mm');break;case'halt':{let x=get(s,d.k);x.halt=!!d.value;cancel(s,o=>o.k===d.k);break}case'resolve':{let x=get(s,d.k);let r=stockRegion(x),c=marketState(s,r).candidates.find(c=>c.name===String(d.name)&&!c.ambiguous);fail(c,'新名稱不存在或同名');fail(!values(s.stocks).some(y=>y.id!==x.id&&stockRegion(y)===r&&rawStockName(y)===c.name&&['live','ipo'].includes(y.status)),'已有相同標的');x.rawName=c.name;x.name=displayStockName(c.name,r);x.rank=c.rank;x.ambiguous=false;x.absent=false;x.missing=0;break}case'shares':{let x=get(s,d.k),n=int(d.amount,-1000000,1000000);cancel(s,o=>o.k===d.k&&o.u==='mm');fail(x.inventory+n>=borrowReserved(s,x.id)&&x.supply+n>0,'庫存不足或已有借券委託');x.inventory+=n;x.supply+=n;x.initialInventory+=n;break}case'settings':{let spread=Number(d.spread);fail(Number.isFinite(spread)&&spread>=1&&spread<=30,'價差不合法');s.settings={spread:spread/100,lot:int(d.lot,1,10000),depth:5,sensitivity:int(d.sensitivity,1,500)/100,levelSpacing:s.settings.levelSpacing??.02};s.lastQuote=0;break;}case'early-list':{eligible(s,t);let keys=Array.isArray(d.keys)?[...new Set(d.keys.map(String))]:[String(d.k)];fail(keys.length>0&&keys.length<=20,'請選擇股票');let opened=[];for(let k of keys){let x=get(s,k);if(x.status==='live')continue;fail(marketOpen(s,stockRegion(x),t),'該區已休市或尚未開市');fail(regionFresh(s,stockRegion(x),t),'沒有該區最新完整快照');let a=s.ipos.find(a=>a.k===k&&a.status==='open');fail(a&&x.status==='ipo'&&!x.ambiguous&&!x.absent,'股票不在有效認購中');fail(!a.bids.length,'已有認購單，不可直接提前上市');opened.push(a);}for(let a of opened){a.end=t;ipoClose(s,a,t);}if(opened.length)quote(s,t,opened.map(a=>a.k));break;}case'quote':quote(s,t);break;case'settle':tick(s,t,{force:true});break;default:throw Error('未知管理操作')}audit(s,'管理員:'+d.action,{...d},t);}
-
-
-
-
-
-
-
-
-
-
-
 // Production: each month has a distinct cash/share/bank ledger. The calendar
 // month opens for AP while the preceding ledger remains alive for EU and NA.
 export function prepareExchange(root,t){
@@ -863,6 +804,30 @@ export function advanceExchange(root,t,{forceMonth=null,skipCurrent=false}={}){
   root.history=root.history.filter(h=>h.month!==TEST_MONTH);root.audit=root.audit.filter(e=>e.t>=cutoff(TEST_MONTH)&&e.details?.month!==TEST_MONTH);root.testPurged=true;
  }
 }
+export const publicTrade=({buyOrder,sellOrder,...t})=>t;
+// Last actual trade before today's Taipei midnight is the prior closing price.
+export function previousCloses(s,t){
+ const midnight=dayStart(t);
+ const result=new Map();
+ for(let i=s.trades.length-1;i>=0;i--){let trade=s.trades[i];if(trade.t<midnight&&!result.has(trade.k)&&Number.isFinite(trade.price)&&trade.price>0)result.set(trade.k,trade.price);}
+ return result;
+}
+export function dailyPriceChange(stock,previousClose){
+ const hasPrevious=Number.isFinite(previousClose)&&previousClose>0,hasTrade=Number.isFinite(stock.last);
+ if(!hasPrevious||!hasTrade)return {previousClose:hasPrevious?previousClose:null,dailyChange:null,dailyChangePct:null};
+ let change=stock.last-previousClose;
+ return {previousClose,dailyChange:change,dailyChangePct:change/previousClose*100};
+}
+export function todayRealized(s,t){
+ const result=new Map(),midnight=dayStart(t);
+ const add=(u,pnl)=>{if(u==='mm')return;let r=result.get(u)||{total:0,missing:false};if(Number.isFinite(pnl))r.total+=pnl;else r.missing=true;result.set(u,r);};
+ for(let i=s.trades.length-1;i>=0;i--){let trade=s.trades[i];if(trade.t<midnight||trade.t>t)continue;
+  if(trade.kind==='cover'||trade.kind==='short/cover')add(trade.buyer,trade.buyerPnl);
+  if(trade.kind!=='short'&&trade.kind!=='short/cover'&&trade.kind!=='IPO')add(trade.seller,trade.sellerPnl);
+ }
+ return result;
+}
+export function view(s,u,t){let accounts=Object.fromEntries(Object.entries(s.accounts).map(([id,a])=>[id,a.name]));accounts.mm='造市商';let closes=previousCloses(s,t),realized=todayRealized(s,t);let stocks=values(s.stocks).map(x=>({...x,region:stockRegion(x),rawName:rawStockName(x),...dailyPriceChange(x,closes.get(x.id)),...dailyRankChange(s,x,t),reference:mark(s,x.id,t),expected:expected(s,x.id),book:Object.fromEntries(['buy','sell'].map(side=>{let levels={};for(let o of book(s,x.id,side))levels[o.price]=(levels[o.price]||0)+o.q;return [side,Object.entries(levels).map(([price,q])=>({price:+price,q})).sort((a,b)=>side==='buy'?b.price-a.price:a.price-b.price).slice(0,20)]}))}));let users=Object.entries(s.users).map(([id,a])=>{let value=assets(s,id,t),base=a.daily?.base??value.equity;return {id,name:accounts[id],title:equippedTitle(s,id),...a,...value,score:value.equity-(a.rescueFunding||0),lifetimeBankruptcies:s.accounts[id].bankruptcies||0,creditLimit:id===u?creditLimit(s,id,t):undefined,dailyPnl:value.equity-base,dailyBase:base,dailyRealizedPnl:realized.get(id)?.missing?null:realized.get(id)?.total??0,available:available(s,id)}}).sort((a,b)=>b.score-a.score||b.equity-a.equity);return {month:s.month,cutoff:seasonEnd(s),test:s.month===TEST_MONTH,paused:s.paused,settled:s.settled,source:s.source,error:s.sourceError,markets:Object.fromEntries(REGIONS.map(r=>{let m=marketState(s,r);return [r,{source:m.source,error:m.sourceError,fresh:regionFresh(s,r,t),open:marketOpen(s,r,t),cutoff:marketCutoff(s,r),convergence:convergence(s,t,r),opens:Date.parse(s.month+'-01T00:00:00+08:00')+(s.staggered?REGION_OFFSET[r]:0)}]})),mm:s.mm,pool:s.pool,bank:s.bank,bankLoss:s.bankLoss,issued:s.issued,accounts,stocks,candidates:REGIONS.flatMap(r=>marketState(s,r).candidates.filter(c=>c.rank<=500).map(c=>({...c,region:r,ipoFloor:ipoFloor(c.rank)}))),ipos:s.ipos.map(a=>ipoView(s,a,u)),users,u,achievements:achievementRows(s,u),activeTitle:s.accounts[u]?.activeTitle??null,orders:u?s.orders.filter(o=>o.u===u):[],conditions:u?s.conditions.filter(c=>c.u===u):[],trades:s.trades.slice(-200).reverse().map(publicTrade),myTrades:u?s.trades.filter(t=>t.buyer===u||t.seller===u).slice(-100).reverse().map(publicTrade):[],history:s.history.filter(m=>m.month!==TEST_MONTH||s.staggered||t<TEST_PURGE_AT).map(({tradeLog,...m})=>m),now:t,settlementCap:SETTLEMENT_CAP,convergence:convergence(s,t),settings:s.settings};}
 export function exchangeView(root,selected,u,t){
  let ledger=ledgerFor(root,selected)||root;
  let v=view(ledger,ledger.users[u]?u:null,t);
@@ -870,3 +835,4 @@ export function exchangeView(root,selected,u,t){
  v.history=root.history.map(({tradeLog,...h})=>h);
  return {...v,seasons:exchangeMonths(root,t)};
 }
+export function admin(s,d,t){switch(d.action){case'inject':{let n=int(d.amount,-1e10,1e10);fail(s.mm+n>=0,'資金不足');cancel(s,o=>o.u==='mm');s.mm+=n;s.issued+=n;break}case'pool':{let n=int(d.amount,-1e10,1e10);fail(s.pool+n>=0,'資金不足');s.pool+=n;s.issued+=n;break}case'pause':s.paused=!!d.value;cancel(s,o=>o.u==='mm');break;case'halt':{let x=get(s,d.k);x.halt=!!d.value;cancel(s,o=>o.k===d.k);break}case'resolve':{let x=get(s,d.k);let r=stockRegion(x),c=marketState(s,r).candidates.find(c=>c.name===String(d.name)&&!c.ambiguous);fail(c,'新名稱不存在或同名');fail(!values(s.stocks).some(y=>y.id!==x.id&&stockRegion(y)===r&&rawStockName(y)===c.name&&['live','ipo'].includes(y.status)),'已有相同標的');x.rawName=c.name;x.name=displayStockName(c.name,r);x.rank=c.rank;x.ambiguous=false;x.absent=false;x.missing=0;break}case'shares':{let x=get(s,d.k),n=int(d.amount,-1000000,1000000);cancel(s,o=>o.k===d.k&&o.u==='mm');fail(x.inventory+n>=borrowReserved(s,x.id)&&x.supply+n>0,'庫存不足或已有借券委託');x.inventory+=n;x.supply+=n;x.initialInventory+=n;break}case'settings':{let spread=Number(d.spread);fail(Number.isFinite(spread)&&spread>=1&&spread<=30,'價差不合法');s.settings={spread:spread/100,lot:int(d.lot,1,10000),depth:5,sensitivity:int(d.sensitivity,1,500)/100,levelSpacing:s.settings.levelSpacing??.02};s.lastQuote=0;break;}case'early-list':{eligible(s,t);let keys=Array.isArray(d.keys)?[...new Set(d.keys.map(String))]:[String(d.k)];fail(keys.length>0&&keys.length<=20,'請選擇股票');let opened=[];for(let k of keys){let x=get(s,k);if(x.status==='live')continue;fail(marketOpen(s,stockRegion(x),t),'該區已休市或尚未開市');fail(regionFresh(s,stockRegion(x),t),'沒有該區最新完整快照');let a=s.ipos.find(a=>a.k===k&&a.status==='open');fail(a&&x.status==='ipo'&&!x.ambiguous&&!x.absent,'股票不在有效認購中');fail(!a.bids.length,'已有認購單，不可直接提前上市');opened.push(a);}for(let a of opened){a.end=t;ipoClose(s,a,t);}if(opened.length)quote(s,t,opened.map(a=>a.k));break;}case'quote':quote(s,t);break;case'settle':tick(s,t,{force:true});break;default:throw Error('未知管理操作')}audit(s,'管理員:'+d.action,{...d},t);}
