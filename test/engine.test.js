@@ -369,7 +369,7 @@ test('new monthly settlement stock profits count toward titles, and official rol
 
 
 function setupAt(time){let s=E.fresh(time),a=E.addAccount(s,'alice','hash',time),b=E.addAccount(s,'bob','hash',time);let names=Array.from({length:2000},(_,i)=>'P'+(i+1));E.applySnapshot(s,{end:time,season:159,names},time);return {s,a,b,names};}
-test('test season retains login but resets achievements at rollover and purges test history at 00:30',()=>{
+test('test season retains login but resets achievements at rollover and purges test history at updated deadline',()=>{
  let {s,a,b,names}=setup();let c=E.cutoff(s.month);
  s.accounts[a].sessions=[{hash:'session',exp:c+86400000}];s.accounts[a].bankruptcies=4;s.users[a].bankruptcies=4;
  s.mm-=1000000;s.users[a].cash+=1000000;E.syncAchievements(s,t);E.selectTitle(s,a,'wealth:2000000',t);
@@ -493,4 +493,85 @@ test('test direct listing skips unresolved same-name ranks and honors already su
  s.testTop100Enabled=true;assert.equal(E.listTestRegionalTop100(s,t),99);
  assert.equal(s.users[a].hold[i.k],1);assert.equal(s.trades.length,1);
  assert.equal(Object.values(s.stocks).filter(x=>x.rawName==='Rex').length,1);E.assertState(s);
+});
+
+
+test('staggered production rollover keeps old positions, freezes each region and settles once at NA close',()=>{
+ const c=E.cutoff(E.TEST_MONTH),start=c-2*3600000;
+ const s=E.fresh(start);E.prepareExchange(s,start);
+ const u=E.addAccount(s,'staggered','hash',start);
+ const names=['A','B','C'];
+ for(const region of E.REGIONS) E.applySnapshot(s,{region,end:start,season:158,names},start);
+ // Explicit listings without allocation, then a real purchase in the old AP ledger.
+ const a=E.propose(s,u,'A',start,'AP');
+ E.admin(s,{action:'early-list',k:a.k},start);
+ E.advanceExchange(s,start);
+ E.order(s,u,{k:a.k,side:'buy',type:'market',q:1},start);
+ const cash=s.users[u].cash;
+ E.applySnapshot(s,{region:'AP',end:c-60000,season:158,names},c-60000);
+ E.advanceExchange(s,c);
+ const old=s.trailing[E.TEST_MONTH];
+ assert.equal(s.month,'2027-01');assert.equal(s.users[u].cash,1000000);assert.equal(old.users[u].cash,cash);
+ assert.equal(old.users[u].hold[a.k],1);assert.equal(s.users[u].hold[a.k],undefined);
+ assert.equal(E.marketOpen(old,'AP',c),false);assert.equal(E.marketOpen(old,'EU',c),true);
+ assert.equal(E.marketOpen(s,'AP',c),true);assert.equal(E.marketOpen(s,'EU',c),false);
+ assert.throws(()=>E.order(old,u,{k:a.k,side:'sell',type:'market',q:1},c));
+ assert.equal(E.applySnapshot(old,{region:'AP',end:c+60000,season:159,names:['Z']},c+60000),false);
+ E.applySnapshot(s,{region:'AP',end:c+60000,season:159,names:['Z']},c+60000);
+ const eu=c+7*3600000,na=c+16*3600000;
+ E.applySnapshot(old,{region:'EU',end:eu-60000,season:158,names},eu-60000);
+ E.advanceExchange(s,eu);
+ assert.equal(E.marketOpen(old,'EU',eu),false);assert.equal(E.marketOpen(s,'EU',eu),true);
+ assert.equal(old.settled,false);
+ E.applySnapshot(old,{region:'NA',end:na-60000,season:158,names},na-60000);
+ E.advanceExchange(s,na);
+ assert.equal(s.trailing[E.TEST_MONTH],undefined);assert.equal(s.history.length,1);
+ assert.equal(s.history[0].month,E.TEST_MONTH);assert.ok(s.history[0].results.find(x=>x.u===u).cash>cash);
+ assert.equal(s.users[u].cash,1000000);assert.equal(s.testPurgeAt,na+3600000);
+ E.advanceExchange(s,na+3599999);assert.equal(s.history.length,1);
+ E.advanceExchange(s,na+3600000);assert.equal(s.history.length,0);assert.equal(s.users[u].cash,1000000);E.assertState(s);
+});
+
+test('late final snapshot blocks only the previous ledger, and official history is retained',()=>{
+ const c=E.cutoff('2027-01'),start=c-3600000,s=E.fresh(start);E.prepareExchange(s,start);
+ const u=E.addAccount(s,'official','hash',start);
+ E.advanceExchange(s,c);let old=s.trailing['2027-01'];
+ E.advanceExchange(s,c+16*3600000);assert.ok(s.trailing['2027-01']);assert.equal(s.month,'2027-02');
+ E.applySnapshot(old,{region:'AP',end:c-60000,season:159,names:['A']},c+16*3600000);
+ E.advanceExchange(s,c+16*3600000+1000);
+ assert.equal(s.trailing['2027-01'],undefined);assert.equal(s.history[0].month,'2027-01');
+ E.advanceExchange(s,c+18*3600000);assert.equal(s.history.length,1);assert.equal(s.users[u].cash,1000000);E.assertState(s);
+});
+
+test('regional calendar uses Asia Taipei stated boundaries including month changes',()=>{
+ const c=E.cutoff('2026-12');
+ for(const [r,h] of [['AP',0],['EU',7],['NA',16]]){
+  assert.equal(E.regionCutoff('2026-12',r),c+h*3600000);
+  assert.equal(E.regionMonth(c+h*3600000-1,r),'2026-12');
+  assert.equal(E.regionMonth(c+h*3600000,r),'2027-01');
+ }
+});
+
+test('API selects ledger by market and routes all mutations by explicit season',async()=>{
+ const {handle}=await import('../src/api.js');
+ const c=E.cutoff(E.TEST_MONTH),start=c-7200000;
+ let s=E.fresh(start),u=E.addAccount(s,'apitest','hash',start);
+ const tok='abcd1234',hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(tok))),x=>x.toString(16).padStart(2,'0')).join('');
+ s.accounts[u].sessions.push({hash,exp:c+86400000});
+ const store={transact(fn){let draft=structuredClone(s),result=fn(draft);E.assertState(draft);s=draft;return result;}};
+ const headers={Cookie:'session='+tok,'Content-Type':'application/json'};
+ const req=(path,body,now=c+60000,internal=false)=>handle(new Request('https://test.invalid'+path,{method:body?'POST':'GET',headers,...(body?{body:JSON.stringify(body)}:{})}),{},store,{now,internal});
+ const snapshot=(region,end,season,name)=>({format:1,region,mode:'standard',sample:false,season,names:[name],snapshots:[{end:new Date(end).toISOString(),total:1,ranks:[0],consistency:'boundary_checked_not_atomic'}]});
+ await req('/internal/sync',{feeds:[{region:'AP',snapshot:snapshot('AP',c-60000,158,'OldAP')},{region:'EU',snapshot:snapshot('EU',c-60000,158,'OldEU')},{region:'NA',snapshot:snapshot('US',c-60000,158,'OldNA')}]},c-60000,true);
+ await req('/internal/sync',{feeds:[{region:'AP',snapshot:snapshot('AP',c+60000,159,'NewAP')},{region:'NA',snapshot:snapshot('US',c+60000,158,'OldNA')}]},c+60000,true);
+ let ap=await (await req('/api/state?region=AP')).json(),na=await (await req('/api/state?region=NA')).json();
+ assert.equal(ap.month,'2027-01');assert.equal(na.month,'2026-12');
+ assert.equal(ap.candidates.find(x=>x.region==='AP').name,'NewAP');assert.equal(na.candidates.find(x=>x.region==='AP').name,'OldAP');
+ assert.equal(ap.seasons.byRegion.NA,'2026-12');assert.equal(ap.markets.NA.open,false);assert.equal(na.markets.NA.open,true);
+ assert.equal(ap.users[0].cash,1000000);
+ const listed=na.stocks.find(x=>x.region==='NA'&&x.status==='live');
+ assert.ok(listed);
+ let r=await req('/api/order',{season:'2026-12',k:listed.id,side:'buy',type:'market',q:1});assert.equal(r.status,200);
+ assert.equal(s.users[u].cash,1000000);assert.equal(s.trailing['2026-12'].users[u].hold[listed.id],1);
+ r=await req('/api/order',{season:'2027-01',k:listed.id,side:'buy',type:'market',q:1});assert.equal(r.status,400);
 });
