@@ -368,9 +368,12 @@ function sameNameCandidates(s,names){
  // Tracks survive out-of-board periods for the entire season.
  s.sameNameTracks=[...tracks.values()];return {list:list.sort((a,b)=>a.rank-b.rank),blocked,tracks};
 }
+export function validateSnapshotTime(s,v,t,region){
+ fail(v.end<=t+60000&&(t-v.end<=30*60000||s.staggered&&t>=marketCutoff(s,region)&&v.end>=marketCutoff(s,region)-10*60000&&v.end<marketCutoff(s,region)),'快照時間異常或過舊');
+}
 export function applySnapshot(s,v,t){
  let region=regionCode(v.region||'AP'),m=marketState(s,region,true);
- fail(v.end<=t+60000&&(t-v.end<=30*60000||s.staggered&&t>=marketCutoff(s,region)&&v.end>=marketCutoff(s,region)-10*60000&&v.end<marketCutoff(s,region)),'快照時間異常或過舊');
+ validateSnapshotTime(s,v,t,region);
  if(snapshotMonth(s,v.end,region)!==s.month||m.source&&v.end<m.source.end)return false;
  let actual=values(s.stocks).filter(x=>stockRegion(x)===region);
  // Local name tracking never sees a listing or a candidate from another region.
