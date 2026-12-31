@@ -2,13 +2,57 @@ import {fresh,assertState} from './engine.js';
 import {handle,getRegionalSnapshots} from './api.js';
 const json=(data,status=200)=>Response.json(data,{status,headers:{'cache-control':'no-store'}});
 const message=e=>e instanceof Error?e.message:String(e);
+const SECTION_KEYS=['accounts','users','stocks','orders','ipos','conditions','candidates','regional','trades','audit','history','trailing'];
+const CHUNK_SIZE=100000,SECTION_STRIDE=1000000;
+export function encodeChunks(state){
+ const header={...state},chunks=new Map();
+ for(const k of SECTION_KEYS)delete header[k];
+ const add=(section,value)=>{
+  for(let i=0,n=0;i<value.length;n++){
+   let end=Math.min(i+CHUNK_SIZE,value.length);
+   // Don't split a Unicode surrogate pair across SQLite text values.
+   if(end<value.length&&value.charCodeAt(end-1)>=0xD800&&value.charCodeAt(end-1)<=0xDBFF)end--;
+   chunks.set(section*SECTION_STRIDE+n,value.slice(i,end));i=end;
+  }
+ };
+ add(0,JSON.stringify(header).slice(0,-1));
+ SECTION_KEYS.forEach((k,i)=>{if(state[k]!==undefined)add(i+1,','+JSON.stringify(k)+':'+JSON.stringify(state[k]));});
+ add(SECTION_KEYS.length+1,'}');
+ return chunks;
+}
 export class Exchange {
  constructor(ctx,env){
   this.ctx=ctx;this.env=env;this.sql=ctx.storage.sql;
   this.sql.exec('CREATE TABLE IF NOT EXISTS state_chunks (n INTEGER PRIMARY KEY, body TEXT NOT NULL)');
   this.sql.exec('CREATE TABLE IF NOT EXISTS exchange_meta (name TEXT PRIMARY KEY, value INTEGER NOT NULL)');
  }
- transact(fn){return this.ctx.storage.transactionSync(()=>{let chunks=this.sql.exec('SELECT body FROM state_chunks ORDER BY n').toArray();let state=chunks.length?JSON.parse(chunks.map(r=>r.body).join('')):fresh();let before=JSON.stringify(state);let result=fn(state);assertState(state);let after=JSON.stringify(state);if(before!==after||!chunks.length){this.sql.exec('DELETE FROM state_chunks');for(let i=0;i<after.length;i+=100000)this.sql.exec('INSERT INTO state_chunks VALUES (?,?)',i/100000,after.slice(i,i+100000));}return result;});}
+ // Keep independently changing fields in separate ranges, while their ordered
+ // concatenation remains ordinary JSON (compatible with existing backups).
+ // Growing trade/history logs cannot shift the positions of other sections.
+ load(){
+  if(!this.ledger){
+   const rows=this.sql.exec('SELECT n, body FROM state_chunks ORDER BY n').toArray();
+   this.ledger={state:rows.length?JSON.parse(rows.map(r=>r.body).join('')):fresh(),chunks:new Map(rows.map(r=>[r.n,r.body]))};
+  }
+  return this.ledger;
+ }
+ read(fn){return fn(structuredClone(this.load().state));}
+ transact(fn){
+  // Only publish the new in-memory state after the SQLite transaction commits.
+  const current=this.load();
+  let next;
+  const result=this.ctx.storage.transactionSync(()=>{
+   const state=structuredClone(current.state),result=fn(state);
+   assertState(state);
+   const chunks=encodeChunks(state);
+   for(const n of current.chunks.keys())if(!chunks.has(n))this.sql.exec('DELETE FROM state_chunks WHERE n=?',n);
+   for(const [n,body] of chunks)if(current.chunks.get(n)!==body)this.sql.exec('INSERT INTO state_chunks (n,body) VALUES (?,?) ON CONFLICT(n) DO UPDATE SET body=excluded.body',n,body);
+   next={state,chunks};
+   return result;
+  });
+  this.ledger=next;
+  return result;
+ }
  // Never share a Response, network request or I/O promise across DO requests.
  // GET /api/state reads the last committed ledger even when an upstream feed fails.
  async refresh(force=false){
@@ -32,11 +76,6 @@ export class Exchange {
   try{
    if(path==='/internal/refresh'){
     const result=await this.refresh(true);return json(result,result.ok?200:503);
-   }
-   if(path==='/api/state'&&req.method==='GET'){
-    // The cron remains the primary sync. A browser visit requests a best-effort
-    // refresh in the background; it cannot block or fail the market read.
-    try{this.ctx.waitUntil(this.refresh());}catch(e){console.error('fallback sync could not start',message(e));}
    }
    return await handle(req,this.env,this,{internal:path==='/internal/sync'});
   }catch(e){console.error('Exchange request failed',message(e));return json({error:'交易所服務異常：'+message(e)},503);}
