@@ -30,3 +30,13 @@ Repository Settings → Pages → Deploy from a branch → `backup-exchange`、`
 ## 維護
 `npm ci && node backup/build.mjs` 會依現有 engine/API 產生單檔部署程式及靜態網頁；不會覆寫既有公開後端 URL。
 Supabase 有獨立免費額度、CPU/流量限制，並非無限容量。預設使用具版本的原子 CAS，發生併發交易會讀取最新帳本後重試，避免雙重支出。實際線上效能需於專案建立後驗證。
+
+## 5. 主／備援雙向切換、單方向複製（新版）
+在 Cloudflare 與 Supabase 都設定相同的高強度秘密 `REPLICATION_KEY`。**不能放 repo、前端或公開連結。**
+- Cloudflare secrets/variables：`REPLICATION_PEER_URL=https://PROJECT.supabase.co/functions/v1/hearthstone-backup/replication/export`；`REPLICATION_ROLE=active`（正常營運）或 `standby`（凍結原站）。保留既有資料庫 binding。建議在 dashboard 設為 secret 以免部署覆蓋。
+- Supabase Edge secrets：`REPLICATION_PEER_URL=https://hearthstone-exchange.dr7125gon444.workers.dev/api/replication/export`。
+- 正常時每五分鐘由待命站讀取唯一開放交易站的完整帳本，版本必須比上次新，通過資金／股數守恆檢查才原子更新。啟用交易的一側永不被對方覆寫。原站額度耗盡時保留最後成功備份，不以空資料覆蓋。
+- 從原站切到備援：先設定 Cloudflare `REPLICATION_ROLE=standby`，看 `/api/replication/status` 確認角色。若原帳本可讀，備援網頁按「擷取已凍結來源」，再按「啟用備援交易」。如原帳本讀不到，只能以最後成功備份啟用，並接受最近幾分鐘交易可能回退。原站重新可用時仍需保持 standby。
+- 備援交易期間原站每五分鐘反向擷取備援帳本。手動切回：先按「凍結備援交易」，再在原站 standby 時以管理金鑰 POST `/api/admin/replica-pull`，JSON `{"confirm":"來源已凍結"}`，確認已收到最後版本；這步是開放原站的先決條件。最後才調整原站角色 active 並部署，不可雙邊都開放。
+- 備援站與主站都不可自動升級為 active。劇烈故障時必須由製作人先停止原站（包括其排程），避免重新上線後發生雙寫。若連狀態端點也失聯，緊急切換要求外部停用與明確確認。
+- 兩地傳送的是完整私有帳本（包含雜湊及 session 雜湊），經 HTTPS 和共享秘密保護，只送至自己的另一個後端，不公開給 GitHub Pages。兩端都保持原登入碼登入。
