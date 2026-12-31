@@ -18,3 +18,14 @@
 .achievement-card progress{width:100%;height:8px;accent-color:var(--gold)}
 .achievement-card button{align-self:flex-start;margin-top:auto}
 .achievement-title{display:inline-block;color:var(--gold);border:1px solid #9d7944;padding:4px 8px;border-radius:5px;font-size:12px;font-weight:600;vertical-align:middle}
+
+.achievement-rules{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:8px}
+.achievement-rules>div{border:1px solid var(--line);background:#0f1926;padding:12px;border-radius:8px;display:flex;flex-direction:column;gap:4px}
+.achievement-rules span{color:var(--muted);font-size:12px}
+.achievement-table{max-height:420px;overflow:auto;border:1px solid var(--line);border-radius:8px;margin-top:10px}
+.achievement-table table{min-width:550px;table-layout:fixed}
+.achievement-table th{position:sticky;top:0;z-index:1}
+.achievement-table th,.achievement-table td{padding:9px 10px}
+.achievement-cell{display:flex;flex-direction:column;gap:5px;align-items:flex-start;min-width:0}
+.achievement-cell progress{width:100%;max-width:130px;height:7px;accent-color:var(--gold)}
+.achievement-equip{padding:4px 9px;font-size:12px}
