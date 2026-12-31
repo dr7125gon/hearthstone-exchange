@@ -18,7 +18,7 @@ export async function handle(req,env,store,{internal=false,now=Date.now()}={}){
   const token=['/api/register','/api/login'].includes(path)?random(32):null;
   const tokenHash=token?await hash(token):null;
   const readOnly=req.method==='GET';
-  const result=(readOnly&&store.read?store.read.bind(store):store.transact.bind(store))(root=>{
+  const result=await (readOnly&&store.read?store.read.bind(store):store.transact.bind(store))(root=>{
     // Viewing the market must never advance time, accrue loans, or match orders.
     // The one-minute cron and actual actions own all ledger mutations.
     if(!readOnly){
