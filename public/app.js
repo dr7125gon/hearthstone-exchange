@@ -4,7 +4,7 @@ const notice=(m,kind='info')=>{$('alert').hidden=false;$('alert').dataset.kind=k
 $('alertclose').onclick=()=>{$('alert').hidden=true;clearTimeout(noticeTimer)};
 const signed=v=>v==null?'—':'<span class="'+(v>0?'positive':v<0?'negative':'muted')+'">'+(v>0?'+':'')+fmt(v)+'</span>';
 const orderLabel=o=>({short:'融券放空',cover:'融券回補',buy:'買入',sell:'賣出',finance:'融資買入'})[o.kind||o.side]||o.side;
-async function api(route,data,admin=false){let r=await fetch('/api/'+route,{method:data===undefined?'GET':'POST',headers:{...(data!==undefined?{'content-type':'application/json'}:{}),...(admin?{'x-admin-key':adminKey}:{})},...(data!==undefined?{body:JSON.stringify({...data,season:S?.month})}:{})});let j=await r.json();if(!r.ok)throw Error(j.error);return j}
+async function api(route,data,admin=false){let r=await fetch('/api/'+route,{method:data===undefined?'GET':'POST',headers:{...(data!==undefined?{'content-type':'application/json'}:{}),...(admin?{'x-admin-key':adminKey}:{})},...(data!==undefined?{body:JSON.stringify({...data,season:S?.month})}:{})});let j;try{j=await r.json()}catch{throw Error('交易所伺服器回傳非 JSON 資料（HTTP '+r.status+'），請稍後重試或請管理員檢查 Worker 日誌')}if(!r.ok)throw Error(j.error||'HTTP '+r.status);return j}
 async function action(route,data,admin=false){if(busy)return;busy=true;try{
  let j=await api(route,data,admin);await refresh(true,true);
  if(j.filled===undefined)notice(route==='amend-condition'?'條件單已修改':route==='cancel-condition'?'條件單已撤銷':route==='cancel'?'委託已撤銷':'操作完成','success');
