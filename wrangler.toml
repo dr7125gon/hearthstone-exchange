@@ -6,6 +6,8 @@ directory = "./public"
 binding = "ASSETS"
 [vars]
 SNAPSHOT_URL = "https://dr7125gon.github.io/hearthstone-ladder/data/latest.json"
+SNAPSHOT_NA_URL = "https://github.com/dr7125gon/hearthstone-ladder/releases/download/exchange-snapshot-us/latest.json"
+SNAPSHOT_EU_URL = "https://github.com/dr7125gon/hearthstone-ladder/releases/download/exchange-snapshot-eu/latest.json"
 [[durable_objects.bindings]]
 name = "EXCHANGE"
 class_name = "Exchange"
@@ -13,4 +15,4 @@ class_name = "Exchange"
 tag = "v1"
 new_sqlite_classes = ["Exchange"]
 [triggers]
-crons = ["1,6,11,16,21,26,31,36,41,46,51,56 * * * *"]
+crons = ["* * * * *"]
