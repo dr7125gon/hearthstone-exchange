@@ -24,3 +24,5 @@ export {migrateBank,backfillTradePnl,migrateTradePnl,listTestRegionalTop100} fro
 export {tick} from "./season/tick.js";
 export {prepareExchange,ledgerFor,exchangeMonths} from "./season/rollover.js";
 export {advanceExchange} from "./season/exchange.js";
+export {publicTrade,previousCloses,dailyPriceChange,todayRealized,view,exchangeView} from "./app/view.js";
+export {admin} from "./app/admin.js";
