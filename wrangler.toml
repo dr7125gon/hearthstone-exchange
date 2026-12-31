@@ -5,6 +5,7 @@ compatibility_date = "2026-12-01"
 directory = "./public"
 binding = "ASSETS"
 [vars]
+TEST_TOP100_FORCE_LIST = "true"
 SNAPSHOT_URL = "https://dr7125gon.github.io/hearthstone-ladder/data/latest.json"
 SNAPSHOT_NA_URL = "https://github.com/dr7125gon/hearthstone-ladder/releases/download/exchange-snapshot-us/latest.json"
 SNAPSHOT_EU_URL = "https://github.com/dr7125gon/hearthstone-ladder/releases/download/exchange-snapshot-eu/latest.json"
