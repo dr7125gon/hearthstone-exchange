@@ -1,6 +1,8 @@
-import {fresh,assertState,prepareExchange} from '../src/engine.js';
+import {fresh,assertState,prepareExchange,migrateExchange} from '../src/engine.js';
 import {handle,getRegionalSnapshots} from '../src/api.js';
 import {pullReplica,sameSecret} from '../src/replication.js';
+import {publicSnapshot} from '../src/engine/app/publicSnapshot.js';
+import {publishPublicMarket} from './public-market.mjs';
 const SNAPSHOT_URL='https://dr7125gon.github.io/hearthstone-ladder/data/latest.json';
 const SNAPSHOT_NA_URL='https://github.com/dr7125gon/hearthstone-ladder/releases/download/exchange-snapshot-us/latest.json';
 const SNAPSHOT_EU_URL='https://github.com/dr7125gon/hearthstone-ladder/releases/download/exchange-snapshot-eu/latest.json';
@@ -17,11 +19,11 @@ export function postgresRPC(url,key,fetcher=fetch){
 export function ledgerStore(rpc){
  const load=()=>rpc('backup_exchange_read');
  return {load,
-  async read(fn){const r=await load();if(!r?.ledger)throw Error('備援帳本尚未匯入');return fn(JSON.parse(r.ledger));},
+  async read(fn){const r=await load();if(!r?.ledger)throw Error('備援帳本尚未匯入');return fn(migrateExchange(JSON.parse(r.ledger),Date.now()));},
   async transact(fn){
    for(let attempt=0;attempt<5;attempt++){
     const r=await load();if(!r?.enabled||!r.ledger)throw Error('備援站目前待命，禁止交易');
-    const state=JSON.parse(r.ledger),result=fn(state);assertState(state);
+    const state=migrateExchange(JSON.parse(r.ledger),Date.now()),result=fn(state);assertState(state);
     const next=JSON.stringify(state);
     if(next===r.ledger)return result;
     if(await rpc('backup_exchange_cas',{expected_revision:r.revision,new_ledger:next}))return result;
@@ -60,6 +62,14 @@ export function createBackupHandler(env,rpc,feeds=getRegionalSnapshots,fetcher=f
   const remote=await pullReplica(env.REPLICATION_PEER_URL,env.REPLICATION_KEY,'cloudflare',{allowFrozen,fetcher});
   if(remote.revision<=(row.sourceRevision??-1))return json({ok:true,unchanged:true,lastSync:row.lastSyncAt});
   const ok=await rpc('backup_exchange_replicate',{expected_revision:row.revision,new_ledger:JSON.stringify(remote.ledger),remote_revision:remote.revision,exported_at:new Date(remote.exportedAt).toISOString()});
+  // Publication failure must never prevent the private replica from syncing.
+  if(ok&&remote.active){
+   try{
+    const latest=await store.load();
+    if(!latest.enabled && latest.sourceRevision===remote.revision)
+     await publishPublicMarket(env,remote.publicSnapshot || publicSnapshot(remote.ledger,remote.exportedAt),fetcher);
+   }catch(e){console.error('Public market snapshot:',e.message);}
+  }
   return json({ok,sourceRevision:remote.revision},ok?200:409);
  };
  const sync=async (req,force)=>{
