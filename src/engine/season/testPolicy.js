@@ -18,6 +18,7 @@ export function isolateTestRecords(s, t) {
     account.bankruptcies =
       sum(completed.map((r) => r.bankruptcies ?? (r.bankrupt ? 1 : 0))) +
       (s.users[u]?.bankruptcies || 0);
+    account.deliveryDefaults=sum(completed.map(r=>r.deliveryDefaults||0))+(s.users[u]?.deliveryDefaults||0);
     delete account.achievementBook;
     account.activeTitle = null;
   }

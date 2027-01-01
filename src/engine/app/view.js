@@ -2,7 +2,8 @@ import { dayStart, seasonEnd, marketOpen, marketCutoff, REGION_OFFSET } from '..
 import { values, stockRegion, rawStockName } from '../core/util.js';
 import { dailyRankChange } from '../market/snapshot.js';
 import { marketStats, mark, expected, convergence, ipoFloor } from '../market/pricing.js';
-import { orderIndex, makerBorrowLimit, makerBorrowFree, intradayFree, makerLoaned } from '../state/orderbook.js';
+import { orderIndex, makerBorrowLimit, makerBorrowFree, makerLoaned } from '../state/orderbook.js';
+import { playerLoanAvailable } from '../features/stockLending.js';
 import { assets, safeEquity } from '../market/valuation.js';
 import { equippedTitle, achievementRows } from '../features/achievements.js';
 import { creditLimit } from '../features/lending.js';
@@ -97,7 +98,9 @@ export function publicMarket(s, t, stats = marketStats(s), index = orderIndex(s)
     reference: mark(s, x.id, t, stats),
     borrowLimit: makerBorrowLimit(x),
     makerLoaned:makerLoaned(x),
-    intradayAvailable:intradayFree(s,x.id,index.intradayReserved(x.id)),
+    intradayUnlimited:true,
+    intradayAvailable:null,
+    playerLendAvailable:playerLoanAvailable(s,x.id,index),
     borrowAvailable: makerBorrowFree(s, x.id, index.borrowReserved(x.id)),
     expected: expected(s, x.id, null, stats),
     book: Object.fromEntries(
@@ -153,6 +156,8 @@ export function view(s, u, t, root = null) {
         ...value,
         score: value.equity - (a.rescueFunding || 0),
         lifetimeBankruptcies: s.accounts[id].bankruptcies || 0,
+        deliveryDefaults:a.deliveryDefaults||0,
+        lifetimeDeliveryDefaults: s.accounts[id].deliveryDefaults || 0,
         safeEquity: id === u ? safeEquity(s,id,t,stats) : undefined,
         creditLimit: id === u ? creditLimit(s, id, t, stats) : undefined,
         dailyPnl: value.equity - base,

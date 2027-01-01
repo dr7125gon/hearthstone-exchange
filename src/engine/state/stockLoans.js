@@ -1,5 +1,16 @@
 import { move, get } from './ledger.js';
 import { lockedShares, borrowReserved } from './orderbook.js';
+import { audit } from './fresh.js';
+
+// One permanent record per failed delivery, even if later covered.
+export function recordDeliveryDefault(s,u,k,z,t){
+ if(!z.naked||z.deliveryDefaultAt!=null)return;
+ z.deliveryDefaultAt=t;
+ const a=s.users[u],account=s.accounts[u];
+ a.deliveryDefaults=(a.deliveryDefaults||0)+1;
+ account.deliveryDefaults=(account.deliveryDefaults||0)+1;
+ audit(s,'違約交割',{u,k,q:z.naked},t);
+}
 
 export const beneficial = (a,k)=>(a.hold[k]||0)+(a.lent?.[k]||0);
 export function reduceClaim(s, owner,k,q){
@@ -14,7 +25,7 @@ export function openIntraday(s,k,z,q,deadline){
 export function returnShares(s,k,z,q){
  const x=get(s,k);let left=q;
  const n=Math.min(left,z.naked||0);
- if(n){z.naked-=n;x.naked-=n;left-=n;if(!z.naked){delete z.naked;delete z.nakedDeadline;}}
+ if(n){z.naked-=n;x.naked-=n;left-=n;if(!z.naked){delete z.naked;delete z.nakedDeadline;delete z.deliveryDefaultAt;}}
  for(const [u,count] of Object.entries(z.lenders||{})){
   const n=Math.min(left,count);if(!n)continue;
   move(s,u,k,n);reduceClaim(s,u,k,n);z.lenders[u]-=n;x.playerLoaned-=n;left-=n;

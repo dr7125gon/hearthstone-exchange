@@ -35,7 +35,7 @@ export function amendOrder(s, u, d, t) {
   );
   tradable(s, o.k, t);
   p(s, u);
-  let q = int(d.q, 1, o.kind === 'short' ? 10000 : 1000000),
+  let q = int(d.q, 1, o.kind === 'short' && !o.intraday ? 10000 : 1000000),
     price = int(d.price, 1, 1e8);
   if (price === o.price && q <= o.q) {
     if (q < o.q) {

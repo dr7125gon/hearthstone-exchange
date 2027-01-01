@@ -13,6 +13,7 @@ function mergePreviousAchievements(root, old) {
     dest.bankruptcies =
       (dest.bankruptcies || 0) +
       Math.max(0, (a.bankruptcies || 0) - (old.rolloverBankruptcies?.[u] || 0));
+    dest.deliveryDefaults=(dest.deliveryDefaults||0)+Math.max(0,(a.deliveryDefaults||0)-(old.rolloverDeliveryDefaults?.[u]||0));
     const from = achievementBook(a),
       to = achievementBook(dest);
     to.peak = Math.max(to.peak, from.peak);

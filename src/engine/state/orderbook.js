@@ -37,7 +37,8 @@ export function makerBorrowFree(s, k, reserved = borrowReserved(s, k)) {
   return Math.max(0, Math.min(x.inventory - reserved, makerBorrowLimit(x) - makerLoaned(x) - reserved));
 }
 export const intradayReserved = (s,k) => s.orders.filter(o=>o.q>0&&o.k===k&&o.kind==='short'&&o.intraday).reduce((n,o)=>n+o.q,0);
-export const intradayFree = (s,k,reserved=intradayReserved(s,k)) => Math.max(0,Math.floor(s.stocks[k].supply*0.5)-(s.stocks[k].naked||0)-(s.stocks[k].failedNaked||0)-reserved);
+// Naked intraday orders do not consume any actual lending quota.
+export const intradayFree = () => Infinity;
 export const coverOrders = (s, u, k) =>
   s.orders.filter((o) => o.q > 0 && o.u === u && o.k === k && o.kind === 'cover');
 export const available = (s, u) => cash(s, u) - lockedCash(s, u);

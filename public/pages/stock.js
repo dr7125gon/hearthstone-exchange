@@ -154,8 +154,8 @@ function detail(host, x, notice) {
   );
   part(
     slot('supply'),
-    [x.inventory, x.loaned,x.borrowLimit,x.borrowAvailable,x.makerLoaned,x.intradayAvailable],
-    () => '實際庫存 ' + fmt(x.inventory) + ' 股 · 已借出 ' + fmt(x.makerLoaned??x.loaned) + ' 股／上限 ' + fmt(x.borrowLimit) + ' 股 · 可新增借券 ' + fmt(x.borrowAvailable) + ' 股 · 無券當沖可用 '+fmt(x.intradayAvailable)+' 股｜免手續費',
+    [x.inventory, x.loaned,x.borrowLimit,x.borrowAvailable,x.makerLoaned,x.intradayUnlimited,x.intradayAvailable,x.playerLendAvailable],
+    () => '實際庫存 ' + fmt(x.inventory) + ' 股 · 已借出 ' + fmt(x.makerLoaned??x.loaned) + ' 股／上限 ' + fmt(x.borrowLimit) + ' 股 · 可新增借券 ' + fmt(x.borrowAvailable) + ' 股 · 玩家願出借 '+fmt(x.playerLendAvailable||0)+' 股 · '+(x.intradayUnlimited?'無券當沖不限量':'無券當沖可用 '+fmt(x.intradayAvailable)+' 股')+'｜免手續費',
   );
   part(slot('position'), [me(), ui.S.orders, x.id, x.reference, x.borrowAvailable], () => tradingPosition(x));
   part(slot('recent'), [ui.S.trades, ui.S.accounts, x.name], () =>
@@ -180,7 +180,7 @@ function preview() {
     price = +$('price').value || 0;
   const a = me();
   const locked = ui.S.orders.filter(o => o.k === x.id);
-  const shares = side === 'intraday' ? (x.borrowAvailable>0?0:x.intradayAvailable??0) : side === 'short' ? (x.borrowAvailable ?? x.inventory) :
+  const shares = side === 'intraday' ? (x.borrowAvailable>0?0:x.intradayUnlimited?Infinity:x.intradayAvailable??0) : side === 'short' ? (x.borrowAvailable ?? x.inventory) :
     side === 'sell' && a ? Math.max(0,(a.hold[x.id] || 0)-locked.filter(o=>o.side==='sell'&&o.kind!=='short').reduce((n,o)=>n+o.q,0)) :
     side === 'cover' && a ? Math.max(0,(a.short[x.id]?.q || 0)-locked.filter(o=>o.kind==='cover').reduce((n,o)=>n+o.q,0)) : Infinity;
   const cash = (isShort || side === 'buy') && a ? Math.max(0,a.available) : Infinity;
@@ -204,7 +204,7 @@ function preview() {
     '，均價 ' +
     fmt(filled ? total / filled : null) +
     '。' + (type==='limit' && Number.isFinite(limitMax) ? '目前最多可委託 '+fmt(limitMax)+' 股。' : '') +
-    (side === 'intraday' ? '午夜前須回補或向其他玩家借券，否則強制回補／違約破產。' : side === 'short'
+    (side === 'intraday' ? '午夜前須回補或借到玩家券，否則記違約交割並強制回補。' : side === 'short'
       ? '市價放空可部分成交，未成交餘量取消；限價放空可等待買方，須保留同額自有資金。'
       : '市價未成交餘量取消，限價可繼續掛單；未扣除自己的掛單，實際以撮合結果為準。');
 }
