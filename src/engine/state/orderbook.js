@@ -24,17 +24,20 @@ export function lockedShares(s, u, k) {
 }
 export function borrowReserved(s, k) {
   let shares = 0;
-  for (const o of s.orders) if (o.q > 0 && o.k === k && o.kind === 'short') shares += o.q;
+  for (const o of s.orders) if (o.q > 0 && o.k === k && o.kind === 'short' && !o.intraday) shares += o.q;
   return shares;
 }
 // One outstanding loan consumes one unit of finite maker lending capacity,
 // even when the borrowed shares were sold back to the maker. Resting orders
 // reserve capacity; a cover releases capacity only after an actual fill.
+export const makerLoaned = x => x.loaned - (x.naked||0) - (x.playerLoaned||0);
 export const makerBorrowLimit = (x) => Math.floor(x.supply * 0.5);
 export function makerBorrowFree(s, k, reserved = borrowReserved(s, k)) {
   const x = s.stocks[k];
-  return Math.max(0, Math.min(x.inventory - reserved, makerBorrowLimit(x) - x.loaned - reserved));
+  return Math.max(0, Math.min(x.inventory - reserved, makerBorrowLimit(x) - makerLoaned(x) - reserved));
 }
+export const intradayReserved = (s,k) => s.orders.filter(o=>o.q>0&&o.k===k&&o.kind==='short'&&o.intraday).reduce((n,o)=>n+o.q,0);
+export const intradayFree = (s,k,reserved=intradayReserved(s,k)) => Math.max(0,Math.floor(s.stocks[k].supply*0.5)-(s.stocks[k].naked||0)-(s.stocks[k].failedNaked||0)-reserved);
 export const coverOrders = (s, u, k) =>
   s.orders.filter((o) => o.q > 0 && o.u === u && o.k === k && o.kind === 'cover');
 export const available = (s, u) => cash(s, u) - lockedCash(s, u);
@@ -54,7 +57,7 @@ export function orderIndex(s) {
     byStock = new Map(),
     locked = new Map(),
     shares = new Map(),
-    borrowed = new Map();
+    borrowed = new Map(), intraday = new Map();
   const add = (map, key, q) => map.set(key, (map.get(key) || 0) + q);
   function append(o) {
     if (o.q <= 0) return;
@@ -64,8 +67,8 @@ export function orderIndex(s) {
     byStock.get(o.k)[o.side].push(o);
     sorted.delete(byStock.get(o.k)[o.side]);
     add(locked, o.u, reserve(o));
-    if (o.kind === 'short') add(borrowed, o.k, o.q);
-    else if (o.side === 'sell') {
+    if (o.kind === 'short') add(o.intraday?intraday:borrowed, o.k, o.q);
+    else if (o.side === 'sell' && o.kind!=='short') {
       if (!shares.has(o.u)) shares.set(o.u, new Map());
       add(shares.get(o.u), o.k, o.q);
     }
@@ -80,6 +83,7 @@ export function orderIndex(s) {
     available: (u) => cash(s, u) - (locked.get(u) || 0),
     lockedShares: (u, k) => shares.get(u)?.get(k) || 0,
     borrowReserved: (k) => borrowed.get(k) || 0,
+    intradayReserved: (k) => intraday.get(k) || 0,
     book(k, side) {
       const list = byStock.get(k)?.[side];
       if (!list) return [];

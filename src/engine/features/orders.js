@@ -47,7 +47,7 @@ export function amendOrder(s, u, d, t) {
   }
   const next = tradeDraft(s, u, o.k);
   revoke(next, u, o.id);
-  const data = { k: o.k, side: o.side, type: 'limit', q, price };
+  const data = { k: o.k, side: o.side, type: 'limit', q, price, intraday:o.intraday };
   const { orderId, filled } =
     o.kind === 'short'
       ? shortResult(next, u, data, t)

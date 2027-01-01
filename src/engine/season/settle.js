@@ -90,6 +90,16 @@ function settlePositions(s, t, force) {
       awardCash[a.u] = n;
     }
   }
+  // Player lenders have a delivery claim, not a second physical share. The
+  // clearing house pays from real maker funds; short debt still repays maker.
+  const deliveryClaims=Object.entries(s.users).flatMap(([u,a])=>Object.entries(a.lent||{}).map(([k,q])=>({u,k,q,due:Math.round(q*(rates[k]||0))})));
+  const totalDelivery=sum(deliveryClaims.map(c=>c.due));
+  const funding=Math.min(s.mm,totalDelivery);
+  let remain=funding;
+  for(const c of deliveryClaims){
+    c.paid=Math.min(remain,totalDelivery?Math.floor(c.due*funding/totalDelivery):0);remain-=c.paid;
+  }
+  for(const c of deliveryClaims){if(!remain)break;const n=Math.min(remain,c.due-c.paid);c.paid+=n;remain-=n;}
   let results = [];
   for (let [u, a] of Object.entries(s.users)) {
     let initialCash = a.cash,
@@ -98,6 +108,8 @@ function settlePositions(s, t, force) {
       shortDue = 0,
       positions = [];
     transfer(s, 'pool', u, longPaid);
+    let lentPaid=0;
+    for(const c of deliveryClaims.filter(c=>c.u===u)){transfer(s,'mm',u,c.paid);lentPaid+=c.paid;positions.push({k:c.k,side:'lent',q:c.q,price:rates[c.k]||0,amount:c.paid,pnl:Number.isFinite(a.basis?.[c.k])?c.paid-a.basis[c.k]*c.q:null});}
     let parts = Object.entries(a.hold).map(([k, q]) => ({ k, q, exact: q * (rates[k] || 0) }));
     let extra = longPaid - sum(parts.map((p) => Math.floor(p.exact)));
     parts.sort((a, b) => (b.exact % 1) - (a.exact % 1) || Number(a.k) - Number(b.k));
@@ -154,7 +166,7 @@ function settlePositions(s, t, force) {
     }
     let score = a.cash - (a.rescueFunding || 0);
     invariant(
-      initialCash + longPaid + shortReleased - shortPaid - bankPaid - forfeited === a.cash,
+      initialCash + longPaid + lentPaid + shortReleased - shortPaid - bankPaid - forfeited === a.cash,
       '結算現金不平衡',
     );
     results.push({
@@ -167,6 +179,7 @@ function settlePositions(s, t, force) {
       settlement: {
         initialCash,
         longPaid,
+        ...(lentPaid?{lentPaid}:{}),
         shortReleased,
         shortDue,
         shortPaid,
@@ -180,6 +193,8 @@ function settlePositions(s, t, force) {
     a.hold = {};
     a.basis = {};
     a.short = {};
+    if(a.lent)delete a.lent;
+    if(a.lendOffer)delete a.lendOffer;
     a.marginCall = null;
   }
   if (s.pool) {
@@ -206,6 +221,10 @@ function settlePositions(s, t, force) {
     x.status = x.status === 'delisted' ? 'delisted' : 'settled';
     x.inventory = 0;
     x.loaned = 0;
+    if(x.naked!==undefined)x.naked=0;
+    if(x.failedNaked!==undefined)x.failedNaked=0;
+    if(x.playerLoaned!==undefined)x.playerLoaned=0;
+    if(x.defaultLenders)delete x.defaultLenders;
   }
   s.settled = true;
   audit(s, '月底結算', { month: s.month }, t);

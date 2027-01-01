@@ -15,7 +15,8 @@ async function tradeAction(b, d) {
     let side = $('side').value,
       order = {
         k: ui.selected,
-        side,
+        side:side==='intraday'?'short':side,
+        ...(side==='intraday'?{intraday:true}:{}),
         type: $('type').value,
         q: +$('q').value,
         price: +$('price').value,
@@ -26,7 +27,7 @@ async function tradeAction(b, d) {
         trigger: $('trigger').value,
         target: +$('target').value,
       });
-    else await action(side === 'short' ? 'short' : side === 'cover' ? 'cover' : 'order', order);
+    else await action(side === 'short' || side==='intraday' ? 'short' : side === 'cover' ? 'cover' : 'order', order);
   }
 }
 export { tradeAction };

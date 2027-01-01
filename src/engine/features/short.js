@@ -4,7 +4,7 @@ import { p, get, transfer, collateral } from '../state/ledger.js';
 import { int, fail, sum, id, stockRegion } from '../core/util.js';
 import {
   borrowReserved,
-  makerBorrowFree,
+  makerBorrowFree, intradayFree,
   available,
   book,
   lockedShares,
@@ -13,7 +13,7 @@ import {
   reserve,
 } from '../state/orderbook.js';
 import { route } from '../market/matching.js';
-import { marketOpen } from '../core/time.js';
+import { marketOpen, dayStart, DAY, marketCutoff } from '../core/time.js';
 
 export function short(s, u, d, t) {
   return shortResult(s, u, d, t).filled;
@@ -26,9 +26,11 @@ export function shortResult(s, u, d, t) {
   openingAllowed(s, u, t);
   const market = d.type !== 'limit',
     price = market ? 0 : int(d.price, 1, 1e8),
-    stockFree = makerBorrowFree(s, d.k);
+    intraday=!!d.intraday,
+    stockFree = intraday ? intradayFree(s,d.k) : makerBorrowFree(s, d.k);
+  if(intraday) fail(makerBorrowFree(s,d.k)===0,'請先使用一般借券額度');
   if (!market) {
-    fail(requested <= stockFree, '造市商可借券額度不足');
+    fail(requested <= stockFree, intraday?'日內無券額度不足':'造市商可借券額度不足');
     fail(available(s, u) >= requested * price, '自有保證金不足');
   }
   // Market orders are immediate-or-cancel: borrow only when actual buyers exist.
@@ -48,14 +50,14 @@ export function shortResult(s, u, d, t) {
   }
   const target = market ? tradeDraft(s, u, d.k) : s;
   if (
-    q >
+    !intraday && q >
     get(target, d.k).inventory - borrowReserved(target, d.k) - lockedShares(target, 'mm', d.k)
   )
     cancel(target, (o) => o.u === 'mm' && o.k === d.k && o.side === 'sell');
   let orderId = id(target);
   const filled = route(
     target,
-    { id: orderId, u, k: d.k, side: 'sell', kind: 'short', q, price, t },
+    { id: orderId, u, k: d.k, side: 'sell', kind: 'short', q, price, t, ...(intraday?{intraday:true,deadline:Math.min(dayStart(t)+DAY,marketCutoff(s,stockRegion(x)))}:{}) },
     t,
     market,
   );

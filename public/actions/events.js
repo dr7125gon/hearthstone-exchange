@@ -119,6 +119,12 @@ document.addEventListener('click', async (e) => {
   let b = e.target.closest('button');
   if (!b) return;
   let d = b.dataset;
+  if(d.lendstock){
+    const k=d.lendstock, a=ui.S.users.find(x=>x.id===ui.S.u);
+    modal('<h2>設定股票出借</h2><p>'+esc(stock(k)?.name||k)+'：0 股取消未借出的額度。</p>'+field('願意出借股數','<input id="lendQty" type="number" min="0" step="1" value="'+(a?.lendOffer?.[k]||0)+'">')+'<button data-send-lend="'+k+'">確認設定</button>');
+    return;
+  }
+  if(d.sendLend){if(await action('lend-offer',{k:d.sendLend,q:+$('lendQty').value}))$('dialog').close();return;}
   if (b.id === 'toggleInactiveAch') {
     ui.showInactiveAchievements = !ui.showInactiveAchievements;
     render();

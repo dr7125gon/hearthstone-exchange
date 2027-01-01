@@ -3,7 +3,7 @@
 import { exchangeView } from './view.js';
 
 const pick = (o, keys) => Object.fromEntries(keys.filter(k => Object.hasOwn(o,k)).map(k=>[k,o[k]]));
-const publicUserFields = ['id','name','title','hold','basis','short','bankrupt','bankruptcies',
+const publicUserFields = ['id','name','title','hold','lent','basis','short','bankrupt','bankruptcies',
   'lifetimeBankruptcies','cash','equity','liquid','debt','score','dailyPnl','dailyBase',
   'dailyRealizedPnl','unrealizedPnl','longPnl','shortPnl','daily','rescueFunding'];
 const publicFields = ['month','cutoff','test','paused','settled','source','error','markets',

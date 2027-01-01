@@ -16,22 +16,24 @@ import {
   lockedShares,
   borrowReserved,
   makerBorrowLimit,
+  makerLoaned, intradayFree, intradayReserved,
   book,
   orderIndex,
 } from '../state/orderbook.js';
+import { beneficial,openIntraday,returnShares } from '../state/stockLoans.js';
 import { repayOnSale } from '../state/loans.js';
 
 export function execute(s, k, buyer, seller, q, price, t, kind = 'trade') {
   fail(q > 0 && cash(s, buyer) >= q * price && hold(s, seller, k) >= q, '資金或股票不足');
   transfer(s, buyer, seller, q * price);
-  let oldHold = hold(s, buyer, k);
+  let oldHold = buyer==='mm' ? hold(s,buyer,k) : beneficial(s.users[buyer],k);
   if (buyer !== 'mm') {
     let a = s.users[buyer];
     a.basis ??= {};
     a.basis[k] = ((a.basis[k] || 0) * oldHold + q * price) / (oldHold + q);
   }
   move(s, seller, k, -q);
-  if (seller !== 'mm' && !hold(s, seller, k)) delete s.users[seller].basis?.[k];
+  if (seller !== 'mm' && !beneficial(s.users[seller],k)) delete s.users[seller].basis?.[k];
   move(s, buyer, k, q);
   let x = get(s, k);
   x.last = price;
@@ -73,11 +75,11 @@ function fillCheck(s, o, price, resting) {
     cover = o.kind === 'cover';
   const funds = short || o.side === 'buy' ? available(s, o.u) : 0;
   const shares = short
-    ? get(s, o.k).inventory - lockedShares(s, 'mm', o.k) - borrowReserved(s, o.k)
+    ? o.intraday ? Infinity : get(s, o.k).inventory - lockedShares(s, 'mm', o.k) - borrowReserved(s, o.k)
     : o.side === 'sell'
       ? hold(s, o.u, o.k) - lockedShares(s, o.u, o.k) - (o.u === 'mm' ? borrowReserved(s, o.k) : 0)
       : 0;
-  const capFree = short ? Math.max(0, makerBorrowLimit(get(s, o.k)) - get(s, o.k).loaned
+  const capFree = short ? o.intraday ? intradayFree(s,o.k,intradayReserved(s,o.k)-(resting?o.q:0)) : Math.max(0, makerBorrowLimit(get(s, o.k)) - makerLoaned(get(s,o.k))
     - borrowReserved(s, o.k) + (resting ? o.q : 0)) : 0;
   return (q) => {
     if (o.side === 'sell' && shares + (resting ? q : 0) < q) return false;
@@ -99,10 +101,11 @@ function fillOrder(s, buyer, seller, q, price, t) {
   if (allocation) releaseShort(s, s.users[buyer.u].short[k], buyer.u, allocation.c, allocation.p);
   // A short seller borrows existing maker shares and deposits matching cash.
   if (seller.kind === 'short') {
-    move(s, 'mm', k, -q);
+    if(!seller.intraday)move(s, 'mm', k, -q);
     x.loaned += q;
     let a = s.users[seller.u],
       z = (a.short[k] ??= { q: 0, entry: 0, collateral: 0, proceeds: 0, forced: false });
+    if(seller.intraday)openIntraday(s,k,z,q,seller.deadline);
     z.entry = (z.entry * z.q + cost) / (z.q + q);
     z.q += q;
     transfer(s, seller.u, collateral(z), cost);
@@ -113,7 +116,7 @@ function fillOrder(s, buyer, seller, q, price, t) {
     transfer(s, buyer.u, seller.u, cost);
     move(s, seller.u, k, -q);
     if (seller.u !== 'mm') {
-      if (!hold(s, seller.u, k)) delete s.users[seller.u].basis?.[k];
+      if (!beneficial(s.users[seller.u],k)) delete s.users[seller.u].basis?.[k];
       repayOnSale(s, seller.u, k, cost, t);
     }
   }
@@ -124,15 +127,14 @@ function fillOrder(s, buyer, seller, q, price, t) {
       f = allocation;
     buyerPnl = f.p - cost;
     z.q -= q;
-    move(s, 'mm', k, q);
-    x.loaned -= q;
+    returnShares(s,k,z,q);
     if (!z.q) {
       buyerPnl += z.proceeds;
       releaseShort(s, z, buyer.u);
       delete a.short[k];
     } else z.entry = z.proceeds / z.q;
   } else {
-    let old = hold(s, buyer.u, k);
+    let old = buyer.u==='mm' ? hold(s,buyer.u,k) : beneficial(s.users[buyer.u],k);
     if (buyer.u !== 'mm') {
       let a = s.users[buyer.u];
       a.basis ??= {};
@@ -211,8 +213,7 @@ function match(s, o, t, market, ioc, opposite, index) {
       o.q = Math.min(
         o.q,
         Math.floor(available(s, o.u) / o.price),
-        get(s, o.k).inventory - lockedShares(s, 'mm', o.k) - borrowReserved(s, o.k),
-        Math.max(0, makerBorrowLimit(get(s, o.k)) - get(s, o.k).loaned - borrowReserved(s, o.k)),
+        o.intraday ? intradayFree(s,o.k) : Math.max(0,Math.min(get(s, o.k).inventory - lockedShares(s, 'mm', o.k) - borrowReserved(s, o.k),makerBorrowLimit(get(s,o.k))-makerLoaned(get(s,o.k))-borrowReserved(s,o.k))),
       );
     if (o.q > 0) {
       fail(

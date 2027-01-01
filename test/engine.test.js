@@ -651,3 +651,64 @@ test('existing over-cap short is grandfathered and remains coverable',()=>{
   assert.equal(s.users[b].short[k].q,5560);
   E.assertState(s);
 });
+
+test('intraday delivery is capped, converted by willing real lenders at midnight and returned on cover',()=>{
+ const {s,a,b,k,end}=listing();s.orders=[];
+ E.order(s,a,{k,side:'buy',type:'limit',q:5000,price:50},end);
+ assert.equal(E.short(s,b,{k,q:5000},end),5000);
+ E.offerStock(s,a,k,500,end);
+ E.order(s,a,{k,side:'buy',type:'limit',q:500,price:50},end);
+ assert.equal(E.short(s,b,{k,q:500,intraday:true},end),500);
+ assert.equal(s.stocks[k].naked,500);assert.equal(s.users[b].short[k].naked,500);
+ E.assertState(s);
+ const next=E.dayStart(end)+E.DAY;
+ E.processStockLoans(s,next);
+ assert.equal(s.users[b].short[k].naked,undefined);
+ assert.equal(s.users[b].short[k].lenders[a],500);
+ assert.equal(s.users[a].lent[k],500);
+ assert.equal(s.stocks[k].playerLoaned,500);
+ assert.equal(E.makerBorrowFree(s,k),0);
+ E.assertState(s);
+ E.order(s,a,{k,side:'sell',type:'limit',q:500,price:50},next);
+ assert.equal(E.cover(s,b,k,500,next),500);
+ assert.equal(s.users[a].lent[k],undefined);
+ assert.equal(s.stocks[k].playerLoaned,0);
+ E.assertState(s);
+});
+test('uncovered intraday default does not delete buyer shares or mint cash',()=>{
+ const {s,a,b,k,end}=listing();s.orders=[];
+ E.order(s,a,{k,side:'buy',type:'limit',q:5000,price:50},end);
+ E.short(s,b,{k,q:5000},end);
+ E.order(s,a,{k,side:'buy',type:'limit',q:500,price:50},end);
+ E.short(s,b,{k,q:500,intraday:true},end);
+ const before=s.users[a].hold[k],issued=s.issued;
+ E.processStockLoans(s,E.dayStart(end)+E.DAY);
+ assert.equal(s.users[b].bankrupt,true);
+ assert.equal(s.users[a].hold[k],before);
+ assert.equal(s.issued,issued);E.assertState(s);
+});
+test('intraday limit reservations expire before next day and no temporary shares are created by resting orders',()=>{
+ const {s,a,b,k,end}=listing();s.orders=[];
+ E.order(s,a,{k,side:'buy',type:'limit',q:5000,price:50},end);
+ E.short(s,b,{k,q:5000},end);
+ assert.equal(E.short(s,b,{k,q:100,price:500,type:'limit',intraday:true},end),0);
+ assert.equal(E.intradayFree(s,k),4900);
+ E.processStockLoans(s,E.dayStart(end)+E.DAY);
+ assert.equal(E.intradayFree(s,k),5000);
+ assert.equal(s.stocks[k].naked,undefined);E.assertState(s);
+});
+test('settlement lender claims and cash accounting retain total issue',()=>{
+ const {s,a,b,k,end,names}=listing();s.orders=[];
+ E.order(s,a,{k,side:'buy',type:'limit',q:5000,price:50},end);
+ E.short(s,b,{k,q:5000},end);
+ E.offerStock(s,a,k,500,end);
+ E.order(s,a,{k,side:'buy',type:'limit',q:500,price:50},end);
+ E.short(s,b,{k,q:500,intraday:true},end);
+ E.processStockLoans(s,E.dayStart(end)+E.DAY);
+ assert.equal(s.users[a].lent[k],500);
+ const issued=s.issued,c=E.cutoff(s.month);
+ E.applySnapshot(s,{end:c-300000,season:158,names},c-300000);
+ E.settle(s,c);const history=s.history.at(-1);
+ assert.ok(history.results.find(v=>v.u===a).settlement.lentPaid>0);
+ assert.equal(s.issued,issued);E.assertState(s);
+});
