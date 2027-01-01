@@ -79,6 +79,7 @@ export function backfillTradePnl(trades) {
     return result;
   };
   for (const t of trades) {
+    if(t.kind==='self'){t.buyerPnl??=0;t.sellerPnl??=0;continue;}
     let cost = t.q * t.price,
       opensShort = t.kind === 'short' || t.kind === 'short/cover',
       closesShort = t.kind === 'cover' || t.kind === 'short/cover';

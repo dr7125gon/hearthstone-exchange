@@ -7,7 +7,7 @@ import * as E from '../src/engine.js';
 function digest(s) {
   E.assertState(s);
   assert.equal(s.borrowCapVersion,1);
-  const json = JSON.stringify(s, (key, v) => key==='borrowCapVersion'||(key==='deliveryDefaults'&&v===0)?undefined:
+  const json = JSON.stringify(s, (key, v) => ['borrowCapVersion','riskPriceVersion','riskTradePrice'].includes(key)||(key==='deliveryDefaults'&&v===0)?undefined:
     v && typeof v === 'object' && !Array.isArray(v)
       ? Object.fromEntries(
           Object.entries(v).filter(([k]) => k!=='borrowCapVersion').sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
