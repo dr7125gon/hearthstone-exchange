@@ -46,6 +46,7 @@ export function rollover(root, t) {
       old.rolloverBankruptcies = Object.fromEntries(
         Object.entries(old.accounts).map(([u, a]) => [u, a.bankruptcies || 0]),
       );
+      old.rolloverDeliveryDefaults=Object.fromEntries(Object.entries(old.accounts).map(([u,a])=>[u,a.deliveryDefaults||0]));
       trailing[oldMonth] = old;
     }
     Object.assign(next, {

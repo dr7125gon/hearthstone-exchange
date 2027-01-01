@@ -7,7 +7,7 @@ import { tradable } from '../market/access.js';
 import { cover } from './short.js';
 import { bankrupt } from './risk.js';
 import { audit } from '../state/fresh.js';
-import { clearDefaultDeliveries } from '../state/stockLoans.js';
+import { clearDefaultDeliveries,recordDeliveryDefault } from '../state/stockLoans.js';
 
 export const STOCK_LOAN_DAILY_RATE=0.005;
 export function offerStock(s,u,k,q,t){
@@ -19,6 +19,15 @@ export function offerStock(s,u,k,q,t){
 }
 // Loan proceeds remain frozen. Fees are real cash transferred to an
 // opt-in lender, never minted; unfilled lend offers do not lock shares.
+export function playerLoanAvailable(s,k,index=null,exclude=null){
+ return Object.entries(s.users).reduce((n,[owner,a])=>n+(owner===exclude||a.bankrupt?0:Math.min(a.lendOffer?.[k]||0,Math.max(0,(a.hold[k]||0)-(index?index.lockedShares(owner,k):lockedShares(s,owner,k))-(a.financeLoans?.[k]?.shares||0)))),0);
+}
+export function borrowStockNow(s,u,k,t){
+ tradable(s,k,t);const z=p(s,u).short[k];
+ fail(z?.naked&&z.nakedDeadline>t&&!z.forced,'沒有待交割的日內空單');
+ const before=z.naked;convert(s,u,k,z,t);
+ fail((z.naked||0)<before,'目前沒有足夠可借券源或借券費');
+}
 function convert(s,u,k,z,t){
  const x=get(s,k),price=mark(s,k,t),unit=Math.max(1,Math.ceil(price*STOCK_LOAN_DAILY_RATE));
  for(const [owner,a] of Object.entries(s.users)){
@@ -35,7 +44,7 @@ function convert(s,u,k,z,t){
   audit(s,'日內轉玩家借券',{u,owner,k,q,fee:q*unit},t);
   if(!z.naked)break;
  }
- if(!z.naked){delete z.naked;delete z.nakedDeadline;}
+ if(!z.naked){delete z.naked;delete z.nakedDeadline;delete z.deliveryDefaultAt;}
 }
 export function processStockLoans(s,t){
  const day=dayStart(t);
@@ -46,8 +55,8 @@ export function processStockLoans(s,t){
   if(a.bankrupt)continue;
   for(const [k,z] of Object.entries(a.short)){
    const x=get(s,k),open=marketOpen(s,stockRegion(x),t);
-   if(x.status!=='live'||!open)continue;
-   if(Object.keys(z.lenders||{}).length && (z.lenderFeeDay??day)<day){
+   if(x.status!=='live')continue;
+   if(open&&Object.keys(z.lenders||{}).length && (z.lenderFeeDay??day)<day){
     const unit=Math.max(1,Math.ceil(mark(s,k,t)*STOCK_LOAN_DAILY_RATE));
     const days=Math.max(1,Math.floor((day-z.lenderFeeDay)/DAY));
     const cost=Object.values(z.lenders).reduce((n,q)=>n+q*unit*days,0);
@@ -58,8 +67,11 @@ export function processStockLoans(s,t){
    }
    if(!z.naked||z.nakedDeadline>t)continue;
    cancel(s,o=>o.u===u&&o.k===k&&o.kind==='cover');
-   convert(s,u,k,z,t);
-   if(z.naked&&!x.halt&&!x.ambiguous)cover(s,u,k,z.naked,t,true);
+   if(z.deliveryDefaultAt==null){
+    convert(s,u,k,z,t);
+    if(z.naked)recordDeliveryDefault(s,u,k,z,t);
+   }
+   if(z.naked&&open&&!x.halt&&!x.ambiguous)cover(s,u,k,z.naked,t,true);
    if(a.short[k]?.naked){
     // There is no acceptable overnight naked balance: close the account
     // and transfer the undelivered obligation to clearing. Buyer claims

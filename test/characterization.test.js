@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import * as E from '../src/engine.js';
 
-// Hash the historical economic ledger, excluding the new migration marker.
+// Hash the historical economic ledger, excluding the new migration marker and empty delivery-default counters.
 function digest(s) {
   E.assertState(s);
   assert.equal(s.borrowCapVersion,1);
-  const json = JSON.stringify(s, (key, v) => key==='borrowCapVersion'?undefined:
+  const json = JSON.stringify(s, (key, v) => key==='borrowCapVersion'||(key==='deliveryDefaults'&&v===0)?undefined:
     v && typeof v === 'object' && !Array.isArray(v)
       ? Object.fromEntries(
           Object.entries(v).filter(([k]) => k!=='borrowCapVersion').sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),

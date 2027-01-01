@@ -17,6 +17,7 @@ function history() {
         rows.filter((a) => a.rank <= 3).length,
         fmt(rows.length ? Math.max(...rows.map((a) => a.score ?? a.cash)) : null),
         rows.reduce((n, a) => n + (a.bankruptcies ?? (a.bankrupt ? 1 : 0)), 0),
+        rows.reduce((n,a)=>n+(a.deliveryDefaults||0),0),
         rows.length,
       ];
     });
@@ -24,7 +25,7 @@ function history() {
     v == null ? '—' : Number(v).toLocaleString('zh-TW', { maximumFractionDigits: 8 });
   return (
     '<div class="panel"><h2>生涯榮譽（正式賽季）</h2>' +
-    table(['玩家', '冠軍', '前三', '最高結算資產', '破產', '參與賽季'], stats) +
+    table(['玩家', '冠軍', '前三', '最高結算資產', '破產', '違約交割', '參與賽季'], stats) +
     '</div>' +
     h
       .map((m) => {
@@ -63,7 +64,7 @@ function history() {
           (m.forced ? ' · 管理員確認結算' : '') +
           '</p>' +
           table(
-            ['名次', '玩家', '競賽資產', '最終現金', '報酬率', '破產次數'],
+            ['名次', '玩家', '競賽資產', '最終現金', '報酬率', '破產次數', '違約交割'],
             m.results.map((a, i) => [
               i + 1,
               name(a.u),
@@ -71,6 +72,7 @@ function history() {
               fmt(a.cash),
               fmt(((a.score ?? a.cash) / 1000000 - 1) * 100) + '%',
               fmt(a.bankruptcies ?? (a.bankrupt ? 1 : 0)),
+              fmt(a.deliveryDefaults||0),
             ]),
           ) +
           (detail

@@ -54,6 +54,7 @@ export function credit(s, u) {
     creditLoan: null,
     financeLoans: {},
     bankruptcies: 0,
+    deliveryDefaults: 0,
     rescueFunding: 0,
     marginCall: null,
   };
@@ -65,7 +66,7 @@ export function addAccount(s, name, hash, t) {
   fail(!values(s.accounts).some((a) => a.name.toLowerCase() === name.toLowerCase()), '帳號已存在');
   fail(!s.settled && t < seasonEnd(s), '市場已休市');
   const u = id(s);
-  s.accounts[u] = { name, hash, sessions: [], bankruptcies: 0, activeTitle: null };
+  s.accounts[u] = { name, hash, sessions: [], bankruptcies: 0, deliveryDefaults: 0, activeTitle: null };
   credit(s, u);
   s.users[u].daily = {
     date: new Date(t + 8 * HOUR).toISOString().slice(0, 10),
