@@ -48,7 +48,7 @@ function ordersPage() {
             esc(stock(o.k)?.name),
             esc(orderLabel(o)),
             fmt(o.q),
-            fmt(o.price),
+            fmt(o.price)+(stock(o.k)?.priceLimit&&(o.price<stock(o.k).priceLimit.lower||o.price>stock(o.k).priceLimit.upper)?' · 暫停撮合（超出漲跌停）':''),
             '<div class="row">' +
               btn('改價／改量', 'data-edit-order="' + o.id + '"') +
               btn('撤單', 'data-cancel="' + o.id + '"') +

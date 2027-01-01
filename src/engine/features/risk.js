@@ -17,7 +17,10 @@ import { cover } from './short.js';
 import { eligible } from '../market/access.js';
 import { defaultStockLoan,forfeitLender,recordDeliveryDefault } from '../state/stockLoans.js';
 import { makerBorrowLimit,makerLoaned,borrowReserved } from '../state/orderbook.js';
+import { priceLimitEnabled,SHORT_GRACE } from '../market/priceLimit.js';
 import { riskReference } from '../market/pricing.js';
+
+export const shortGraceActive=(s,u,t)=>priceLimitEnabled(s)&&Object.values(s.users[u].short).some(z=>!z.forced&&z.riskDeadline>t);
 
 function marginNeed(s, u, t) {
   let a = s.users[u],
@@ -83,7 +86,7 @@ export function bankRisk(s, t) {
       }
     }
     // Release short collateral only through real covers if the cash shortfall remains.
-    if (marginNeed(s, u, t).need)
+    if (marginNeed(s, u, t).need&&!shortGraceActive(s,u,t))
       for (let k of Object.keys(a.short)) {
         let x = get(s, k),
           z = a.short[k],
@@ -118,7 +121,7 @@ export function bankRisk(s, t) {
       check.net <= 0 ||
       (!Object.keys(a.hold).length && !Object.keys(a.short).length && available(s, u) === 0)
     )
-      bankrupt(s, u, t);
+      if(!shortGraceActive(s,u,t))bankrupt(s, u, t);
   }
 }
 export function logBankruptcy(s, u, t) {
@@ -215,8 +218,19 @@ export function risk(s, t) {
       let x = get(s, k);
       if (x.status !== 'live' || x.halt || x.ambiguous || !marketOpen(s, stockRegion(x), t))
         continue;
-      if (z.forced || riskReference(s, k, t) * z.q - z.proceeds >= 0.75 * z.collateral) {
+      const hit=riskReference(s,k,t)*z.q-z.proceeds>=0.75*z.collateral;
+      if(priceLimitEnabled(s)&&!z.forced){
+        if(!hit){delete z.riskDeadline;continue;}
+        if(!z.riskDeadline){
+          z.riskDeadline=t+SHORT_GRACE;
+          cancel(s,o=>o.u===u&&o.k===k&&o.kind==='short');
+          audit(s,'空單追繳',{u,k,deadline:z.riskDeadline},t);
+        }
+        if(t<z.riskDeadline)continue;
+      }
+      if (z.forced || hit) {
         z.forced = true;
+        delete z.riskDeadline;
         cancel(s, (o) => o.u === u);
         cover(s, u, k, z.q, t, true);
         if (a.short[k] && available(s, u) === 0) {
@@ -234,6 +248,6 @@ export function risk(s, t) {
         }
       }
     }
-    if (Object.keys(a.short).length && accountEquity(s, u, t) <= 0) bankrupt(s, u, t);
+    if (Object.keys(a.short).length && !shortGraceActive(s,u,t) && accountEquity(s, u, t) <= 0) bankrupt(s, u, t);
   }
 }

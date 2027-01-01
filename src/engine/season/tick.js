@@ -17,6 +17,7 @@ import { QUOTE_STEP, quote, ensureBackstop } from '../features/maker.js';
 import { runConditions } from '../features/conditions.js';
 import { processStockLoans } from '../features/stockLending.js';
 import { risk, bankRisk } from '../features/risk.js';
+import { ensureBand } from '../market/priceLimit.js';
 import { repairJanuaryLiquidation } from '../features/liquidationCorrection.js';
 import { initializeRiskPrices } from '../market/pricing.js';
 
@@ -35,6 +36,7 @@ export function afterCommand(s, t) {
   }
 }
 export function tick(s, t, { force = false } = {}) {
+  for(const x of Object.values(s.stocks))ensureBand(s,x,t);
   initializeRiskPrices(s,t);
   accrueBank(s, t);
   purgeTestRecords(s, t);

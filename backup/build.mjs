@@ -7,7 +7,7 @@ const read=p=>fs.readFileSync(new URL(p,root),'utf8');
 const write=(p,s)=>fs.writeFileSync(new URL(p,root),s);
 const esbuild=process.env.ESBUILD_BIN||new URL('node_modules/.bin/esbuild',root).pathname;
 fs.mkdirSync(new URL('docs/',root),{recursive:true});
-let html=read('public/index.html').replace('href="/style.css"','href="./style.css"').replace(/src="\/app\.js(?:\?[^"]*)?"/,'src="./app.js?v=backup-6"').replace('全球 · 標準交易所','獨立備援 · 標準交易所').replace('<main>','<main><section id="backupBanner" class="panel" style="border-color:#d6aa4d;margin-bottom:12px"><strong>獨立備援交易所</strong><p id="backupStatus">正在確認備援帳本，尚未啟用前不會接受交易。</p><a href="https://hearthstone-exchange.dr7125gon444.workers.dev/">原交易所</a> <button id="replicaControl" type="button">備援切換管理</button></section>').replace('<script type="module"','<script src="./backend-config.js"></script><script type="module"');
+let html=read('public/index.html').replace('href="/style.css"','href="./style.css"').replace(/src="\/app\.js(?:\?[^"]*)?"/,'src="./app.js?v=backup-7"').replace('全球 · 標準交易所','獨立備援 · 標準交易所').replace('<main>','<main><section id="backupBanner" class="panel" style="border-color:#d6aa4d;margin-bottom:12px"><strong>獨立備援交易所</strong><p id="backupStatus">正在確認備援帳本，尚未啟用前不會接受交易。</p><a href="https://hearthstone-exchange.dr7125gon444.workers.dev/">原交易所</a> <button id="replicaControl" type="button">備援切換管理</button></section>').replace('<script type="module"','<script src="./backend-config.js"></script><script type="module"');
 write('docs/index.html',html);write('docs/style.css',read('public/style.css'));
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),'exchange-backup-'));
 fs.cpSync(new URL('public/',root),temp,{recursive:true});

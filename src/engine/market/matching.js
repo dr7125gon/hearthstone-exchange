@@ -1,3 +1,4 @@
+import { ensureBand,inBand,clampBand } from './priceLimit.js';
 import { fail, id } from '../core/util.js';
 import {
   cash,
@@ -186,6 +187,13 @@ export function makerBatch(s, t) {
     budget: () => index.available('mm'),
     inventory: (x) => x.inventory - index.lockedShares('mm', x.id) - index.borrowReserved(x.id),
     submit(o) {
+      const band=ensureBand(s,get(s,o.k),t);
+      // Keep the maker's passive side at the limit; never invent liquidity
+      // on the wrong side of a locked market.
+      if(band&&((o.side==='buy'&&o.price<band.lower)||(o.side==='sell'&&o.price>band.upper)))return;
+      o.price=clampBand(band,o.price);
+      if(o.side==='buy')o.q=Math.min(o.q,Math.floor(index.available('mm')/o.price));
+      if(o.q<=0)return;
       const side = o.side === 'buy' ? 'sell' : 'buy';
       const opposite = index.book(o.k, side);
       const filled = match(s, o, t, false, false, opposite, index);
@@ -198,8 +206,11 @@ export function route(s, o, t, market = false, ioc = false) {
   return match(s, o, t, market, ioc, book(s, o.k, o.side === 'buy' ? 'sell' : 'buy'));
 }
 function match(s, o, t, market, ioc, opposite, index) {
+  const band=ensureBand(s,get(s,o.k),t);
+  const suspended=!market&&!inBand(band,o.price);
   let filled = 0;
-  for (const a of opposite) {
+  for (const a of suspended?[]:opposite) {
+    if(!inBand(band,a.price))continue;
     // Only ordinary cash-funded player buy/sell can self-match; maker,
     // shorts, covers and financing IOC must use a genuine counterparty.
     if (o.playerOnly && (a.u === 'mm' || (o.kind === 'cover' && a.kind === 'short'))) continue;

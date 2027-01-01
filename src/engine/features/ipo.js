@@ -164,6 +164,7 @@ export function ipoClose(s, a, t) {
   for (let { b, q } of awards) execute(s, x.id, b.u, 'mm', q, price, t, 'IPO');
   x.status = 'live';
   x.initialInventory = x.inventory;
+  if(s.month>='2027-01')x.listPrice=price;
   x.anchor = price / ref(x.rank || a.rank);
   a.bids = [];
 }
