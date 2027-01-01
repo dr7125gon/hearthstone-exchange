@@ -19,6 +19,43 @@ export function mark(s, k, t = Date.now(), stats) {
     blend && x.status === 'live' && !x.absent && !x.ambiguous ? expected(s, k, null, stats) : null;
   return Math.max(1, Math.round(target === null ? base : base * (1 - blend) + target * blend));
 }
+// Volume-weighted geometric smoothing: every 200 executed shares replace
+// half of the old signal. A 1-share extreme print has only 0.35% log weight.
+export const RISK_TRADE_WEIGHT = 0.85;
+export const RISK_HALF_VOLUME = 200;
+export const SELF_TRADE_RISK_WEIGHT = 0.25;
+export function observeRiskTrade(s,k,q,price,t) {
+  const x=get(s,k), prev=x.riskTradePrice??mark(s,k,t);
+  const w=-Math.expm1(-Math.LN2*q/RISK_HALF_VOLUME);
+  x.riskTradePrice=Math.exp(Math.log(prev)*(1-w)+Math.log(price)*w);
+}
+// Maker valuation remains independent; settlement convergence still takes
+// priority during the final 24 hours.
+export function riskReference(s,k,t=Date.now(),stats) {
+  const x=get(s,k), base=mark(s,k,t,stats);
+  if(!Number.isFinite(x.riskTradePrice)||x.riskTradePrice<=0)return base;
+  const w=RISK_TRADE_WEIGHT*(1-convergence(s,t,stockRegion(x)));
+  return Math.max(1,Math.round(base*(1-w)+x.riskTradePrice*w));
+}
+// Seed from already executed trades, without changing trades or balances.
+// Bound work to the past 24h and the latest 2,000 shares per listed symbol.
+export function initializeRiskPrices(s,t) {
+  if(s.riskPriceVersion===1||s.settled)return;
+  const pending=new Map();
+  const volume=new Map();
+  for(let i=s.trades.length-1;i>=0;i--){
+    const row=s.trades[i];
+    if(row.t<t-24*HOUR)break;
+    if(row.kind==='IPO'||row.t>t||s.stocks[row.k]?.status!=='live'||s.stocks[row.k].riskTradePrice!=null)continue;
+    const q=Math.min(row.q,2000-(volume.get(row.k)||0));
+    if(q<=0||!(row.price>0))continue;
+    volume.set(row.k,(volume.get(row.k)||0)+q);
+    if(!pending.has(row.k))pending.set(row.k,[]);
+    pending.get(row.k).push({...row,q});
+  }
+  for(const [k,rows] of pending)for(const row of rows.reverse())observeRiskTrade(s,k,row.q*(row.buyer===row.seller?SELF_TRADE_RISK_WEIGHT:1),row.price,t);
+  s.riskPriceVersion=1;
+}
 // Cap the payout coefficient; it never distributes more than the existing pool.
 export const settlementRate = (pool, denom) =>
   denom > 0 ? Math.min(SETTLEMENT_CAP, pool / denom) : 0;

@@ -7,6 +7,7 @@ export function fresh(t = Date.now()) {
   return {
     version: 1,
     borrowCapVersion: 1,
+    riskPriceVersion: 1,
     pnlVersion: 1,
     achievementVersion: 1,
     achievementCursor: 0,

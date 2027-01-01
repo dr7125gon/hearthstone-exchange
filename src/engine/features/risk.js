@@ -17,7 +17,7 @@ import { cover } from './short.js';
 import { eligible } from '../market/access.js';
 import { defaultStockLoan,forfeitLender,recordDeliveryDefault } from '../state/stockLoans.js';
 import { makerBorrowLimit,makerLoaned,borrowReserved } from '../state/orderbook.js';
-import { mark } from '../market/pricing.js';
+import { riskReference } from '../market/pricing.js';
 
 function marginNeed(s, u, t) {
   let a = s.users[u],
@@ -199,7 +199,7 @@ export function risk(s, t) {
       let x = get(s, k);
       if (x.status !== 'live' || x.halt || x.ambiguous || !marketOpen(s, stockRegion(x), t))
         continue;
-      if (z.forced || mark(s, k, t) * z.q - z.proceeds >= 0.75 * z.collateral) {
+      if (z.forced || riskReference(s, k, t) * z.q - z.proceeds >= 0.75 * z.collateral) {
         z.forced = true;
         cancel(s, (o) => o.u === u);
         cover(s, u, k, z.q, t, true);
