@@ -58,6 +58,7 @@ function portion(o, q) {
   return {
     c: q === o.q ? o.c : Math.floor((o.c * q) / o.q),
     p: q === o.q ? o.p : Math.floor((o.p * q) / o.q),
+    basis: o.liquidationBasis == null ? null : q === o.q ? o.liquidationBasis : Math.floor(o.liquidationBasis * q / o.q),
   };
 }
 export function sliced(o, q) {
@@ -66,6 +67,7 @@ export function sliced(o, q) {
     let f = portion(o, q);
     n.c -= f.c;
     n.p -= f.p;
+    if (f.basis != null) n.liquidationBasis -= f.basis;
   }
   return n;
 }
@@ -134,7 +136,7 @@ function fillOrder(s, buyer, seller, q, price, t) {
     let a = s.users[buyer.u],
       z = a.short[k],
       f = allocation;
-    buyerPnl = f.p - cost;
+    buyerPnl = (f.basis ?? f.p) - cost;
     z.q -= q;
     returnShares(s,k,z,q);
     if (!z.q) {
@@ -200,6 +202,7 @@ function match(s, o, t, market, ioc, opposite, index) {
   for (const a of opposite) {
     // Only ordinary cash-funded player buy/sell can self-match; maker,
     // shorts, covers and financing IOC must use a genuine counterparty.
+    if (o.playerOnly && (a.u === 'mm' || (o.kind === 'cover' && a.kind === 'short'))) continue;
     if (a.u === o.u && (o.u==='mm'||o.kind||a.kind||ioc)) continue;
     if (!market && (o.side === 'buy' ? a.price > o.price : a.price < o.price)) break;
     let lo = 0,

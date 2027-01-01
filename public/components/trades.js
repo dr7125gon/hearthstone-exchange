@@ -11,7 +11,7 @@ function tradeTable(t, uid = null) {
           let buyer = t.buyer === uid,
             short = ['short', 'short/cover'].includes(t.kind),
             cover = ['cover', 'short/cover'].includes(t.kind);
-          let type = t.kind==='self'?'自成交':uid ? (buyer ? (cover ? '回補' : '買入') : short ? '放空' : '賣出') : t.kind;
+          let type = t.kind==='liquidation-correction'?'破產清算更正':t.kind==='self'?'自成交':uid ? (buyer ? (cover ? '回補' : '買入') : short ? '放空' : '賣出') : t.kind;
           let row = [
             stamp(t.t),
             esc(stock(t.k)?.name || t.k),

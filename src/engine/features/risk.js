@@ -87,7 +87,7 @@ export function bankRisk(s, t) {
       for (let k of Object.keys(a.short)) {
         let x = get(s, k),
           z = a.short[k],
-          ask = book(s, k, 'sell').find((o) => o.u !== u);
+          ask = book(s, k, 'sell').find((o) => o.u !== u && o.u !== 'mm' && o.kind !== 'short');
         if (
           !ask ||
           ask.price >= (z.collateral + z.proceeds) / z.q ||
@@ -174,6 +174,22 @@ export function bankrupt(s, u, t) {
   for (let i of s.ipos) i.bids = i.bids.filter((b) => b.u !== u);
   for (let c of s.conditions.filter((c) => c.u === u && c.status === 'waiting'))
     c.status = 'cancelled';
+  // Liquidate the estate using real player orders before forfeiting anything.
+  // At insolvency all short escrow may fund actual purchases, not just the
+  // proportional escrow of each individual share. The remainder is defaulted.
+  for (const [k,q] of Object.entries(a.hold)) {
+    const x=get(s,k);
+    if(x.status==='live'&&!x.halt&&!x.ambiguous&&marketOpen(s,stockRegion(x),t))
+      route(s,{id:id(s),u,k,side:'sell',q,price:0,t,playerOnly:true},t,true);
+  }
+  for (const [k,z] of Object.entries(a.short)) {
+    const x=get(s,k);
+    if(x.status!=='live'||x.halt||x.ambiguous||!marketOpen(s,stockRegion(x),t))continue;
+    const escrow=z.collateral+z.proceeds, basis=z.proceeds;
+    releaseShort(s,z,u);
+    const filled=route(s,{id:id(s),u,k,side:'buy',kind:'cover',q:z.q,price:0,t,c:0,p:0,liquidationBasis:basis,playerOnly:true},t,true);
+    audit(s,'破產清算回補',{u,k,escrow,filled},t);
+  }
   payAll(s, u, a.cash);
   writeOff(s, u, t);
   transfer(s, u, 'mm', a.cash);
@@ -212,7 +228,7 @@ export function risk(s, t) {
               !lx.halt &&
               marketOpen(s, stockRegion(lx), t)
             )
-              route(s, { id: id(s), u, k: lk, side: 'sell', q: lq, price: 0, t }, t, true);
+              route(s, { id: id(s), u, k: lk, side: 'sell', q: lq, price: 0, t, playerOnly:true }, t, true);
           }
           if (a.short[k]) cover(s, u, k, a.short[k].q, t, true);
         }

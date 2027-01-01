@@ -815,3 +815,46 @@ test('sustained actual trading can trigger and execute a short cover without cha
  assert.equal(s.trades.at(-1).kind,'cover');
  E.assertState(s);
 });
+
+test('bankrupt short uses entire escrow for real sell orders rather than cheaper maker asks',()=>{
+ const {s,a,b,k,end}=listing();s.orders=[];
+ E.order(s,a,{k,side:'buy',type:'limit',q:100,price:100},end);
+ E.short(s,b,{k,q:100},end);
+ // Remove available cash so only the short estate can pay.
+ E.transfer(s,b,'mm',s.users[b].cash);
+ E.route(s,{id:E.id(s),u:'mm',k,side:'sell',q:100,price:200,t:end},end);
+ E.order(s,a,{k,side:'sell',type:'limit',q:100,price:1000},end);
+ const cash=s.users[a].cash,issued=s.issued;
+ assert.equal(E.cover(s,b,k,100,end,true),0);
+ E.bankrupt(s,b,end);
+ assert.equal(s.users[a].cash,cash+20000);
+ assert.equal(s.trades.at(-1).seller,a);assert.equal(s.trades.at(-1).q,20);
+ assert.equal(s.users[b].bankrupt,true);assert.equal(s.issued,issued);
+ E.assertState(s);
+});
+test('forced cover skips maker even when its ask is cheaper than real player ask',()=>{
+ const {s,a,b,k,end}=listing();s.orders=[];
+ E.order(s,a,{k,side:'buy',type:'limit',q:10,price:100},end);
+ E.short(s,b,{k,q:10},end);
+ E.route(s,{id:E.id(s),u:'mm',k,side:'sell',q:100,price:200,t:end},end);
+ E.order(s,a,{k,side:'sell',type:'limit',q:10,price:500},end);
+ assert.equal(E.cover(s,b,k,10,end,true),10);
+ assert.equal(s.trades.at(-1).seller,a);assert.equal(s.trades.at(-1).price,500);
+ E.assertState(s);
+});
+test('historical incident correction only settles the unchanged resting order once with conserved funds',()=>{
+ const {s,a,b,k}=listing();s.orders=[];s.month='2027-01';
+ s.accounts[a].name='TIZS';s.accounts[b].name='LastHopelolz';s.stocks[k].name='Nagitololz';
+ const at=Date.parse('2027-01-01T18:28:21+08:00');
+ E.move(s,'mm',k,-900);E.move(s,a,k,900);
+ const o={id:E.id(s),u:a,k,side:'sell',q:917,price:2000,t:at-1000};s.orders.push(o);
+ s.trades.push({id:E.id(s),k,buyer:'mm',seller:b,q:5660,price:90,t:at-60000,kind:'short'});
+ s.trades.push({id:E.id(s),k,buyer:b,seller:a,q:83,price:2000,t:at,kind:'cover',buyerPnl:83*90-83*2000,sellOrder:o.id});
+ E.audit(s,'借券違約',{u:b,k,shares:5577},at);E.audit(s,'破產',{u:b},at);
+ const cash=s.users[a].cash,issued=s.issued,price=s.stocks[k].last;
+ const wrong=structuredClone(s);wrong.orders[0].amendedAt=at+1;assert.equal(E.repairJanuaryLiquidation(wrong,at+10000),0);
+ assert.equal(E.repairJanuaryLiquidation(s,at+10000),501);
+ assert.equal(s.users[a].cash,cash+1002000);assert.equal(s.orders[0].q,416);
+ assert.equal(s.stocks[k].last,price);assert.equal(s.issued,issued);
+ assert.equal(E.repairJanuaryLiquidation(s,at+20000),0);E.assertState(s);
+});

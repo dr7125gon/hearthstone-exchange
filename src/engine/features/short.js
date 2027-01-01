@@ -101,6 +101,7 @@ export function coverResult(s, u, k, q, t, forced = false, d = {}) {
     k,
     side: 'buy',
     kind: 'cover',
+    ...(forced ? {playerOnly:true} : {}),
     q,
     price,
     t,
