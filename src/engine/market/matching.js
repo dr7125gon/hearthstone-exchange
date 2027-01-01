@@ -22,6 +22,7 @@ import {
 } from '../state/orderbook.js';
 import { beneficial,openIntraday,returnShares } from '../state/stockLoans.js';
 import { repayOnSale } from '../state/loans.js';
+import { observeRiskTrade,SELF_TRADE_RISK_WEIGHT } from './pricing.js';
 
 export function execute(s, k, buyer, seller, q, price, t, kind = 'trade') {
   fail(q > 0 && cash(s, buyer) >= q * price && hold(s, seller, k) >= q, '資金或股票不足');
@@ -96,6 +97,14 @@ function fillOrder(s, buyer, seller, q, price, t) {
     cost = q * price,
     buyerPnl = null,
     sellerPnl = null;
+  // A cash-funded normal self-match changes the public tape, never cash,
+  // inventory, acquisition cost, loan principal or realized P&L.
+  if(buyer.u===seller.u){
+    x.last=price;x.volume+=q;
+    observeRiskTrade(s,k,q*SELF_TRADE_RISK_WEIGHT,price,t);
+    s.trades.push({id:id(s),k,buyer:buyer.u,seller:seller.u,q,price,t,buyOrder:buyer.id,sellOrder:seller.id,buyerPnl:0,sellerPnl:0,kind:'self'});
+    return;
+  }
   // Release only the part allocated to this fill before paying the seller.
   const allocation = buyer.kind === 'cover' ? portion(buyer, q) : null;
   if (allocation) releaseShort(s, s.users[buyer.u].short[k], buyer.u, allocation.c, allocation.p);
@@ -144,6 +153,7 @@ function fillOrder(s, buyer, seller, q, price, t) {
   }
   x.last = price;
   x.volume += q;
+  observeRiskTrade(s,k,q,price,t);
   s.trades.push({
     id: id(s),
     k,
@@ -188,7 +198,9 @@ export function route(s, o, t, market = false, ioc = false) {
 function match(s, o, t, market, ioc, opposite, index) {
   let filled = 0;
   for (const a of opposite) {
-    if (a.u === o.u) continue;
+    // Only ordinary cash-funded player buy/sell can self-match; maker,
+    // shorts, covers and financing IOC must use a genuine counterparty.
+    if (a.u === o.u && (o.u==='mm'||o.kind||a.kind||ioc)) continue;
     if (!market && (o.side === 'buy' ? a.price > o.price : a.price < o.price)) break;
     let lo = 0,
       hi = Math.min(o.q, a.q);

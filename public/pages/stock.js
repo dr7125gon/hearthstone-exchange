@@ -52,7 +52,7 @@ function tradingPosition(x) {
         fmt(z.entry) + (z.naked?' · 日內無券 '+fmt(z.naked)+' 股':'') +
         ' · 未實現損益 ' +
         signed(a.shortPnl?.[x.id]?.pnl) +
-        ' · 強制回補參考價 ' + fmt(Math.ceil((z.proceeds + 0.75*z.collateral)/z.q)) +
+        ' · 強制回補觸發價 ' + fmt(Math.ceil((z.proceeds + 0.75*z.collateral)/z.q)) +
         '</small>'
       : '') +
     '</div>'
@@ -128,7 +128,7 @@ function detail(host, x, notice) {
   );
   part(
     slot('price'),
-    [x.last, x.dailyChange, x.dailyChangePct, x.previousClose, x.reference],
+    [x.last, x.dailyChange, x.dailyChangePct, x.previousClose, x.reference, x.riskReference],
     () =>
       '<div class="row between"><div><small>最新成交價</small><div class="big">' +
       lastPrice(x) +
@@ -138,7 +138,7 @@ function detail(host, x, notice) {
       fmt(x.previousClose) +
       '</small></div></div><div><small>造市參考價</small><div class="big">' +
       fmt(x.reference) +
-      '</div></div></div><h3>最近成交走勢</h3>',
+      '</div></div><div><small>風險參考價</small><div class="big">' + fmt(x.riskReference??x.reference) + '</div></div></div><h3>最近成交走勢</h3>',
   );
   part(slot('chart'), [ui.S.trades, x.id], () => chart(x));
   part(slot('book'), [x.book], () =>

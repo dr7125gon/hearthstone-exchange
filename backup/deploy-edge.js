@@ -119,6 +119,7 @@ function fresh(t = Date.now()) {
   return {
     version: 1,
     borrowCapVersion: 1,
+    riskPriceVersion: 1,
     pnlVersion: 1,
     achievementVersion: 1,
     achievementCursor: 0,
@@ -530,6 +531,37 @@ function mark(s, k, t = Date.now(), stats) {
   const target = blend && x.status === "live" && !x.absent && !x.ambiguous ? expected(s, k, null, stats) : null;
   return Math.max(1, Math.round(target === null ? base : base * (1 - blend) + target * blend));
 }
+var RISK_TRADE_WEIGHT = 0.85;
+var RISK_HALF_VOLUME = 200;
+var SELF_TRADE_RISK_WEIGHT = 0.25;
+function observeRiskTrade(s, k, q, price, t) {
+  const x = get(s, k), prev = x.riskTradePrice ?? mark(s, k, t);
+  const w = -Math.expm1(-Math.LN2 * q / RISK_HALF_VOLUME);
+  x.riskTradePrice = Math.exp(Math.log(prev) * (1 - w) + Math.log(price) * w);
+}
+function riskReference(s, k, t = Date.now(), stats) {
+  const x = get(s, k), base = mark(s, k, t, stats);
+  if (!Number.isFinite(x.riskTradePrice) || x.riskTradePrice <= 0) return base;
+  const w = RISK_TRADE_WEIGHT * (1 - convergence(s, t, stockRegion(x)));
+  return Math.max(1, Math.round(base * (1 - w) + x.riskTradePrice * w));
+}
+function initializeRiskPrices(s, t) {
+  if (s.riskPriceVersion === 1 || s.settled) return;
+  const pending = /* @__PURE__ */ new Map();
+  const volume = /* @__PURE__ */ new Map();
+  for (let i = s.trades.length - 1; i >= 0; i--) {
+    const row = s.trades[i];
+    if (row.t < t - 24 * HOUR) break;
+    if (row.kind === "IPO" || row.t > t || s.stocks[row.k]?.status !== "live" || s.stocks[row.k].riskTradePrice != null) continue;
+    const q = Math.min(row.q, 2e3 - (volume.get(row.k) || 0));
+    if (q <= 0 || !(row.price > 0)) continue;
+    volume.set(row.k, (volume.get(row.k) || 0) + q);
+    if (!pending.has(row.k)) pending.set(row.k, []);
+    pending.get(row.k).push({ ...row, q });
+  }
+  for (const [k, rows] of pending) for (const row of rows.reverse()) observeRiskTrade(s, k, row.q * (row.buyer === row.seller ? SELF_TRADE_RISK_WEIGHT : 1), row.price, t);
+  s.riskPriceVersion = 1;
+}
 var settlementRate = (pool, denom) => denom > 0 ? Math.min(SETTLEMENT_CAP, pool / denom) : 0;
 var held = (s, k) => sum(values(s.users).map((a) => a.hold[k] || 0));
 function holdings(s) {
@@ -590,7 +622,7 @@ function safeEquity(s, u, t, stats) {
   for (const k of /* @__PURE__ */ new Set([...Object.keys(a.hold), ...Object.keys(a.lent || {})])) net += beneficial(a, k) * collateralPrice(s, k, t, stats);
   for (let [k, z] of Object.entries(a.short)) {
     let x = get(s, k);
-    net += z.collateral + z.proceeds - z.q * Math.max(mark(s, k, t, stats), x.last ?? 0);
+    net += z.collateral + z.proceeds - z.q * Math.max(mark(s, k, t, stats), riskReference(s, k, t, stats));
   }
   return net;
 }
@@ -611,7 +643,7 @@ function valueAccount(s, u, t, details, stats, index) {
     else unrealizedPnl += pnl;
   }
   for (let [k, z] of Object.entries(a.short)) {
-    let price = mark(s, k, t, stats), pnl = z.proceeds - z.q * price;
+    let price = riskReference(s, k, t, stats), pnl = z.proceeds - z.q * price;
     equity += z.collateral + pnl;
     if (!details) continue;
     shortPnl[k] = { price, pnl };
@@ -719,6 +751,13 @@ function fillCheck(s, o, price, resting) {
 }
 function fillOrder(s, buyer, seller, q, price, t) {
   let k = buyer.k, x = get(s, k), cost = q * price, buyerPnl = null, sellerPnl = null;
+  if (buyer.u === seller.u) {
+    x.last = price;
+    x.volume += q;
+    observeRiskTrade(s, k, q * SELF_TRADE_RISK_WEIGHT, price, t);
+    s.trades.push({ id: id(s), k, buyer: buyer.u, seller: seller.u, q, price, t, buyOrder: buyer.id, sellOrder: seller.id, buyerPnl: 0, sellerPnl: 0, kind: "self" });
+    return;
+  }
   const allocation = buyer.kind === "cover" ? portion(buyer, q) : null;
   if (allocation) releaseShort(s, s.users[buyer.u].short[k], buyer.u, allocation.c, allocation.p);
   if (seller.kind === "short") {
@@ -761,6 +800,7 @@ function fillOrder(s, buyer, seller, q, price, t) {
   }
   x.last = price;
   x.volume += q;
+  observeRiskTrade(s, k, q, price, t);
   s.trades.push({
     id: id(s),
     k,
@@ -796,7 +836,7 @@ function route(s, o, t, market = false, ioc = false) {
 function match(s, o, t, market, ioc, opposite, index) {
   let filled = 0;
   for (const a of opposite) {
-    if (a.u === o.u) continue;
+    if (a.u === o.u && (o.u === "mm" || o.kind || a.kind || ioc)) continue;
     if (!market && (o.side === "buy" ? a.price > o.price : a.price < o.price)) break;
     let lo = 0, hi = Math.min(o.q, a.q);
     const incoming = fillCheck(s, o, a.price, false), resting = fillCheck(s, a, a.price, true);
@@ -1917,7 +1957,7 @@ function risk(s, t) {
       let x = get(s, k);
       if (x.status !== "live" || x.halt || x.ambiguous || !marketOpen(s, stockRegion(x), t))
         continue;
-      if (z.forced || mark(s, k, t) * z.q - z.proceeds >= 0.75 * z.collateral) {
+      if (z.forced || riskReference(s, k, t) * z.q - z.proceeds >= 0.75 * z.collateral) {
         z.forced = true;
         cancel(s, (o) => o.u === u);
         cover(s, u, k, z.q, t, true);
@@ -2473,6 +2513,7 @@ function afterCommand(s, t) {
   }
 }
 function tick(s, t, { force = false } = {}) {
+  initializeRiskPrices(s, t);
   accrueBank(s, t);
   purgeTestRecords(s, t);
   syncAchievements(s, t);
@@ -2759,6 +2800,11 @@ function backfillTradePnl(trades2) {
     return result;
   };
   for (const t of trades2) {
+    if (t.kind === "self") {
+      t.buyerPnl ??= 0;
+      t.sellerPnl ??= 0;
+      continue;
+    }
     let cost = t.q * t.price, opensShort = t.kind === "short" || t.kind === "short/cover", closesShort = t.kind === "cover" || t.kind === "short/cover";
     let buyerPnl = null, sellerPnl = null;
     if (closesShort) buyerPnl = close(short2, t.buyer, t.k, t.q, cost, true, t.buyerPnl);
@@ -2878,6 +2924,7 @@ function publicMarket(s, t, stats = marketStats(s), index = orderIndex(s)) {
     ...dailyPriceChange(x, closes.get(x.id)),
     ...dailyRankChange(s, x, t),
     reference: mark(s, x.id, t, stats),
+    riskReference: riskReference(s, x.id, t, stats),
     borrowLimit: makerBorrowLimit(x),
     makerLoaned: makerLoaned(x),
     intradayUnlimited: true,

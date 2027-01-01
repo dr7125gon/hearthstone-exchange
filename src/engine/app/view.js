@@ -1,7 +1,7 @@
 import { dayStart, seasonEnd, marketOpen, marketCutoff, REGION_OFFSET } from '../core/time.js';
 import { values, stockRegion, rawStockName } from '../core/util.js';
 import { dailyRankChange } from '../market/snapshot.js';
-import { marketStats, mark, expected, convergence, ipoFloor } from '../market/pricing.js';
+import { marketStats, mark, riskReference, expected, convergence, ipoFloor } from '../market/pricing.js';
 import { orderIndex, makerBorrowLimit, makerBorrowFree, makerLoaned } from '../state/orderbook.js';
 import { playerLoanAvailable } from '../features/stockLending.js';
 import { assets, safeEquity } from '../market/valuation.js';
@@ -96,6 +96,7 @@ export function publicMarket(s, t, stats = marketStats(s), index = orderIndex(s)
     ...dailyPriceChange(x, closes.get(x.id)),
     ...dailyRankChange(s, x, t),
     reference: mark(s, x.id, t, stats),
+    riskReference: riskReference(s,x.id,t,stats),
     borrowLimit: makerBorrowLimit(x),
     makerLoaned:makerLoaned(x),
     intradayUnlimited:true,
