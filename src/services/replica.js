@@ -1,4 +1,5 @@
 import { primaryRole, pullReplica } from '../replication.js';
+import { publicSnapshot } from '../engine/app/publicSnapshot.js';
 import { json } from '../worker/http.js';
 
 export class ReplicaService {
@@ -18,12 +19,15 @@ export class ReplicaService {
   export() {
     const ledger = this.store.snapshot();
     if (!ledger) return json({ error: '尚無帳本' }, 404);
+    const now=Date.now();
     return json({
       format: 1,
       source: 'cloudflare',
       revision: this.store.meta('replicationRevision') || 0,
       active: primaryRole(this.env) === 'active',
-      exportedAt: Date.now(),
+      exportedAt: now,
+      // Replica can publish this projection without another request to the primary.
+      publicSnapshot: publicSnapshot(ledger,now),
       ledger,
     });
   }

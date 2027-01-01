@@ -89,6 +89,7 @@ function history() {
                 ? '<h3>我的結算帳本</h3><div class="triple">' +
                   metric('結算前現金', fmt(d.initialCash)) +
                   metric('持股結算收入', fmt(d.longPaid)) +
+                  (d.lentPaid ? metric('出借結算收入',fmt(d.lentPaid)):'') +
                   metric('空單釋放款', fmt(d.shortReleased)) +
                   metric('空單實付', fmt(d.shortPaid)) +
                   metric('償還銀行', fmt(d.bankPaid)) +
@@ -101,7 +102,7 @@ function history() {
                     ['選手', '方向', '股數', '結算價', '入帳／應付', '已實現損益'],
                     d.positions.map((x) => [
                       esc(m.stockNames?.[x.k] || x.k),
-                      x.side === 'long' ? '持股' : '空單',
+                      x.side === 'long' ? '持股' : x.side==='lent'?'出借股票':'空單',
                       fmt(x.q),
                       precise(x.price),
                       signed(x.amount),

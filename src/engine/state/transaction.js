@@ -9,13 +9,14 @@ export function tradeDraft(s, u, k) {
     participants.add(o.u);
     return { ...o };
   });
+  for(const a of Object.values(s.users))for(const lender of Object.keys(a.short[k]?.lenders||{}))participants.add(lender);
   const users = { ...s.users };
   for (const id of participants) if (id !== 'mm') users[id] = copyRecord(s.users[id]);
   return {
     ...s,
     users,
     orders,
-    stocks: { ...s.stocks, [k]: { ...s.stocks[k] } },
+    stocks: { ...s.stocks, [k]: copyRecord(s.stocks[k]) },
     trades: [],
     audit: [],
   };

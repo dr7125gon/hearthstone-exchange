@@ -3,6 +3,7 @@ import { book } from '../state/orderbook.js';
 import { mark } from './pricing.js';
 import { bankDebt } from '../state/loans.js';
 import { marketOpen } from '../core/time.js';
+import { beneficial } from '../state/stockLoans.js';
 import { stockRegion } from '../core/util.js';
 
 function liquidation(s, u, k, index) {
@@ -25,7 +26,7 @@ export function collateralPrice(s, k, t, stats) {
 export function safeEquity(s, u, t, stats) {
   let a = s.users[u],
     net = a.cash - bankDebt(a);
-  for (let [k, q] of Object.entries(a.hold)) net += q * collateralPrice(s, k, t, stats);
+  for (const k of new Set([...Object.keys(a.hold),...Object.keys(a.lent||{})])) net += beneficial(a,k) * collateralPrice(s, k, t, stats);
   for (let [k, z] of Object.entries(a.short)) {
     let x = get(s, k);
     net += z.collateral + z.proceeds - z.q * Math.max(mark(s, k, t, stats), x.last ?? 0);
@@ -45,13 +46,14 @@ function valueAccount(s, u, t, details, stats, index) {
     missingCost = false;
   let longPnl = details ? {} : null,
     shortPnl = details ? {} : null;
-  for (let [k, q] of Object.entries(a.hold)) {
+  for (const k of new Set([...Object.keys(a.hold),...Object.keys(a.lent||{})])) {
+    const q=beneficial(a,k);
     let x = get(s, k),
       price = x.last ?? mark(s, k, t, stats),
       basis = a.basis?.[k];
     equity += q * price;
     if (!details) continue;
-    liquid += liquidation(s, u, k, index);
+    liquid += liquidation(s, u, k, index); // lent stock is not immediately liquid
     let pnl = Number.isFinite(basis) ? q * (price - basis) : null;
     longPnl[k] = { price, pnl };
     if (pnl === null) missingCost = true;
@@ -88,6 +90,6 @@ function valueAccount(s, u, t, details, stats, index) {
 }
 export const hasFrozen = (s, u, t) =>
   s.staggered &&
-  [...Object.keys(s.users[u].hold), ...Object.keys(s.users[u].short)].some(
+  [...Object.keys(s.users[u].hold), ...Object.keys(s.users[u].lent||{}), ...Object.keys(s.users[u].short)].some(
     (k) => !marketOpen(s, stockRegion(s.stocks[k]), t),
   );

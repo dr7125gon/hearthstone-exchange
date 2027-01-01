@@ -1,3 +1,4 @@
+import { readPublicSnapshot } from './publicSnapshot.js';
 import { shareData } from './parts.js';
 import { updateClock } from '../components/clock.js';
 import { render } from '../render.js';
@@ -51,7 +52,7 @@ async function refresh(force = false, silent = false) {
   refreshInFlight++;
   lastRefreshAttempt = Date.now();
   try {
-    let d = await api(
+    let d = (!force && await readPublicSnapshot(ui)) || await api(
       'state?' +
         (ui.seasonChoice === 'auto'
           ? 'region=' + ui.marketRegion

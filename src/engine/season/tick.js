@@ -15,9 +15,11 @@ import { regionFresh } from '../state/regions.js';
 import { ipoClose } from '../features/ipo.js';
 import { QUOTE_STEP, quote, ensureBackstop } from '../features/maker.js';
 import { runConditions } from '../features/conditions.js';
+import { processStockLoans } from '../features/stockLending.js';
 import { risk, bankRisk } from '../features/risk.js';
 
 function runMarketChecks(s, t) {
+  processStockLoans(s,t);
   runConditions(s, t);
   risk(s, t);
   bankRisk(s, t);
@@ -92,6 +94,7 @@ export function tick(s, t, { force = false } = {}) {
   ))
     ipoClose(s, a, t);
   if (!s.paused) {
+    cancel(s,o=>o.intraday&&o.deadline<=t);
     const stale = new Set(REGIONS.filter((r) => !regionFresh(s, r, t)));
     if (stale.size) cancel(s, (o) => o.u === 'mm' && stale.has(stockRegion(s.stocks[o.k])));
     if (t - s.lastQuote >= QUOTE_STEP) quote(s, t);

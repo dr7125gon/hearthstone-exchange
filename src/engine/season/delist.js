@@ -23,6 +23,8 @@ export function delist(s, x, t) {
       z = a.short[x.id];
     if (q && Number.isFinite(basis)) pnl.push({ u, name: x.name, kind: 'fan', amount: -q * basis });
     if (z) pnl.push({ u, name: x.name, kind: 'anti', amount: z.proceeds });
+    if(a.lent)delete a.lent[x.id];
+    if(a.lendOffer)delete a.lendOffer[x.id];
     delete s.users[u].hold[x.id];
     delete s.users[u].basis?.[x.id];
     defaultShort(s, u, x.id);
@@ -31,6 +33,10 @@ export function delist(s, x, t) {
     c.status = 'cancelled';
   x.inventory = 0;
   x.loaned = 0;
+  if(x.naked!==undefined)x.naked=0;
+  if(x.failedNaked!==undefined)x.failedNaked=0;
+  if(x.playerLoaned!==undefined)x.playerLoaned=0;
+  if(x.defaultLenders)delete x.defaultLenders;
   x.status = 'delisted';
   x.last = 0;
   audit(s, '下市', { k: x.id }, t);

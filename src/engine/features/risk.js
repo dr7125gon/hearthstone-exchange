@@ -15,6 +15,8 @@ import { stockRegion, id, fail } from '../core/util.js';
 import { route } from '../market/matching.js';
 import { cover } from './short.js';
 import { eligible } from '../market/access.js';
+import { defaultStockLoan,forfeitLender } from '../state/stockLoans.js';
+import { makerBorrowLimit,makerLoaned,borrowReserved } from '../state/orderbook.js';
 import { mark } from '../market/pricing.js';
 
 function marginNeed(s, u, t) {
@@ -165,7 +167,7 @@ export function revive(s, u, t) {
   }
   audit(s, '破產復活', { u, issued: MILLION, rescueFunding: a.rescueFunding }, t);
 }
-function bankrupt(s, u, t) {
+export function bankrupt(s, u, t) {
   if (hasFrozen(s, u, t)) return;
   let a = s.users[u];
   cancel(s, (o) => o.u === u);
@@ -178,10 +180,12 @@ function bankrupt(s, u, t) {
   for (let [k, q] of Object.entries(a.hold)) move(s, 'mm', k, q);
   a.hold = {};
   a.basis = {};
+  forfeitLender(s,u);
+  cancel(s,o=>o.kind==='short'&&!o.intraday&&borrowReserved(s,o.k)>Math.max(0,makerBorrowLimit(get(s,o.k))-makerLoaned(get(s,o.k))));
   for (let [k, z] of Object.entries(a.short)) {
     releaseShort(s, z, 'mm');
     let x = get(s, k);
-    x.loaned -= z.q;
+    defaultStockLoan(s,k,z);
     audit(s, '借券違約', { u, k, shares: z.q }, t);
   }
   a.short = {};

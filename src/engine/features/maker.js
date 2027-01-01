@@ -2,6 +2,7 @@ import { seasonEnd, marketOpen } from '../core/time.js';
 import { values, stockRegion, sum, id } from '../core/util.js';
 import { regionFresh } from '../state/regions.js';
 import { writableOrder, available, active, cancel } from '../state/orderbook.js';
+import { clearDefaultDeliveries } from '../state/stockLoans.js';
 import { get } from '../state/ledger.js';
 import { ref, mark, lazyMarketStats } from '../market/pricing.js';
 import { makerBatch } from '../market/matching.js';
@@ -95,6 +96,7 @@ export function ensureBackstop(s, t, only = null) {
 }
 export function quote(s, t, only = null) {
   cancel(s, (o) => o.u === 'mm' && (!only || only.includes(o.k)));
+  clearDefaultDeliveries(s);
   if (s.paused || s.settled || t >= seasonEnd(s)) return;
   let stocks = makerStocks(s, t, only);
   ensureBackstop(s, t, only);

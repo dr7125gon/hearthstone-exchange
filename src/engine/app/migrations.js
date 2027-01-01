@@ -1,3 +1,4 @@
+import { makerBorrowLimit, makerLoaned } from '../state/orderbook.js';
 import { mint } from '../state/ledger.js';
 import { MILLION } from '../core/constants.js';
 import { month } from '../core/time.js';
@@ -104,6 +105,22 @@ export function migrateTradePnl(s) {
 // Run at persistence boundaries, including any previous season still trading.
 export function migrateExchange(root, t = Date.now()) {
   for (const s of [root, ...Object.values(root.trailing || {})]) {
+    // Grandfather filled loans, not unfilled commitments. Never force a cover
+    // merely because an old position exceeds the new cap.
+    if (!s.borrowCapVersion) {
+      const capacity = new Map(Object.values(s.stocks).map(x => [x.id, Math.max(0, makerBorrowLimit(x) - makerLoaned(x))]));
+      s.orders = s.orders.filter(o => {
+        if (o.kind !== 'short' || o.intraday) return true;
+        const left = capacity.get(o.k) || 0;
+        if (o.q > left) {
+          audit(s, '借券額度調整撤單', {u:o.u,k:o.k,id:o.id,q:o.q}, t);
+          return false;
+        }
+        capacity.set(o.k, left-o.q);
+        return true;
+      });
+      s.borrowCapVersion=1;
+    }
     upgradeQuoteSettings(s);
     migrateTradePnl(s);
     migrateBank(s, t);

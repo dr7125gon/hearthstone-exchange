@@ -46,6 +46,8 @@ function portfolio(a, publicOnly = false) {
         '未實現損益',
         '自有保證金',
         '鎖定賣出款',
+        '強制回補參考價',
+        '日內無券／玩家借券',
         '狀態',
         '操作',
       ],
@@ -57,11 +59,16 @@ function portfolio(a, publicOnly = false) {
         signed(a.shortPnl?.[k]?.pnl),
         fmt(z.collateral),
         fmt(z.proceeds),
+        fmt(Math.ceil((z.proceeds+0.75*z.collateral)/z.q)),
+        fmt(z.naked||0)+' / '+fmt(Object.values(z.lenders||{}).reduce((n,q)=>n+q,0)),
         tag(z.forced ? '強制回補' : '持有'),
         publicOnly ? '—' : btn('追加保證金', 'data-margin="' + k + '"'),
       ]),
     ) +
     '</div>' +
+    '<div class="panel"><h2>股票出借</h2><p class="muted">選擇願意出借的非融資股票。每日借券費約 0.5%，實際借出後不能賣出，直到對方回補。未出借的額度可隨時取消。</p>'+table(['股票','已出借','願意再出借','操作'],[...new Set([...Object.keys(a.hold),...Object.keys(a.lent||{}),...Object.keys(a.lendOffer||{})])].map(k=>[
+    btn(stock(k)?.name||k,'data-stock="'+k+'"'),fmt(a.lent?.[k]||0),publicOnly?'—':fmt(a.lendOffer?.[k]||0),publicOnly?'—':btn('設定出借','data-lendstock="'+k+'"')
+    ]))+'</div>'+
     dailyPanel(a) +
     '<div class="panel"><h2>交易紀錄</h2>' +
     tradeTable(

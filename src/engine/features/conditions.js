@@ -16,6 +16,7 @@ export function conditions(s, u, d, t) {
     u,
     k: d.k,
     side: d.side,
+    ...(d.side==='short'&&d.intraday?{intraday:true}:{}),
     type: d.type === 'market' ? 'market' : 'limit',
     q: int(d.q),
     price: d.type === 'market' ? 0 : int(d.price),

@@ -3,13 +3,14 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import * as E from '../src/engine.js';
 
-// Hash the complete persisted ledger, ignoring only object key order.
+// Hash the historical economic ledger, excluding the new migration marker.
 function digest(s) {
   E.assertState(s);
-  const json = JSON.stringify(s, (_, v) =>
+  assert.equal(s.borrowCapVersion,1);
+  const json = JSON.stringify(s, (key, v) => key==='borrowCapVersion'?undefined:
     v && typeof v === 'object' && !Array.isArray(v)
       ? Object.fromEntries(
-          Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+          Object.entries(v).filter(([k]) => k!=='borrowCapVersion').sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
         )
       : v,
   );
