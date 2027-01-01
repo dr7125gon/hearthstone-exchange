@@ -36,7 +36,7 @@ function fillNotices(d, silent) {
   seenTrade = same ? Math.max(seenTrade, next) : next;
   seenConditions = new Map(d.conditions.map((c) => [c.id, c.status]));
 }
-const POLL_MS = 60000,
+const POLL_MS = 180000,
   MAX_POLL_MS = 300000;
 let refreshInFlight = 0,
   lastRefreshAttempt = 0,
