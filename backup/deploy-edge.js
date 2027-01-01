@@ -552,7 +552,7 @@ function initializeRiskPrices(s, t) {
   for (let i = s.trades.length - 1; i >= 0; i--) {
     const row = s.trades[i];
     if (row.t < t - 24 * HOUR) break;
-    if (row.kind === "IPO" || row.t > t || s.stocks[row.k]?.status !== "live" || s.stocks[row.k].riskTradePrice != null) continue;
+    if (row.kind === "IPO" || row.kind === "liquidation-correction" || row.t > t || s.stocks[row.k]?.status !== "live" || s.stocks[row.k].riskTradePrice != null) continue;
     const q = Math.min(row.q, 2e3 - (volume.get(row.k) || 0));
     if (q <= 0 || !(row.price > 0)) continue;
     volume.set(row.k, (volume.get(row.k) || 0) + q);
@@ -723,7 +723,8 @@ function execute(s, k, buyer, seller, q, price, t, kind = "trade") {
 function portion(o, q) {
   return {
     c: q === o.q ? o.c : Math.floor(o.c * q / o.q),
-    p: q === o.q ? o.p : Math.floor(o.p * q / o.q)
+    p: q === o.q ? o.p : Math.floor(o.p * q / o.q),
+    basis: o.liquidationBasis == null ? null : q === o.q ? o.liquidationBasis : Math.floor(o.liquidationBasis * q / o.q)
   };
 }
 function sliced(o, q) {
@@ -732,6 +733,7 @@ function sliced(o, q) {
     let f = portion(o, q);
     n.c -= f.c;
     n.p -= f.p;
+    if (f.basis != null) n.liquidationBasis -= f.basis;
   }
   return n;
 }
@@ -781,7 +783,7 @@ function fillOrder(s, buyer, seller, q, price, t) {
   }
   if (buyer.kind === "cover") {
     let a = s.users[buyer.u], z = a.short[k], f = allocation;
-    buyerPnl = f.p - cost;
+    buyerPnl = (f.basis ?? f.p) - cost;
     z.q -= q;
     returnShares(s, k, z, q);
     if (!z.q) {
@@ -836,6 +838,7 @@ function route(s, o, t, market = false, ioc = false) {
 function match(s, o, t, market, ioc, opposite, index) {
   let filled = 0;
   for (const a of opposite) {
+    if (o.playerOnly && (a.u === "mm" || o.kind === "cover" && a.kind === "short")) continue;
     if (a.u === o.u && (o.u === "mm" || o.kind || a.kind || ioc)) continue;
     if (!market && (o.side === "buy" ? a.price > o.price : a.price < o.price)) break;
     let lo = 0, hi = Math.min(o.q, a.q);
@@ -1312,6 +1315,7 @@ function coverResult(s, u, k, q, t, forced = false, d = {}) {
     k,
     side: "buy",
     kind: "cover",
+    ...forced ? { playerOnly: true } : {},
     q,
     price,
     t,
@@ -1857,7 +1861,7 @@ function bankRisk(s, t) {
     }
     if (marginNeed(s, u, t).need)
       for (let k of Object.keys(a.short)) {
-        let x = get(s, k), z = a.short[k], ask = book(s, k, "sell").find((o) => o.u !== u);
+        let x = get(s, k), z = a.short[k], ask = book(s, k, "sell").find((o) => o.u !== u && o.u !== "mm" && o.kind !== "short");
         if (!ask || ask.price >= (z.collateral + z.proceeds) / z.q || x.status !== "live" || x.halt || x.ambiguous || !marketOpen(s, stockRegion(x), t))
           continue;
         let q = Math.min(
@@ -1932,6 +1936,19 @@ function bankrupt(s, u, t) {
   for (let i of s.ipos) i.bids = i.bids.filter((b) => b.u !== u);
   for (let c of s.conditions.filter((c2) => c2.u === u && c2.status === "waiting"))
     c.status = "cancelled";
+  for (const [k, q] of Object.entries(a.hold)) {
+    const x = get(s, k);
+    if (x.status === "live" && !x.halt && !x.ambiguous && marketOpen(s, stockRegion(x), t))
+      route(s, { id: id(s), u, k, side: "sell", q, price: 0, t, playerOnly: true }, t, true);
+  }
+  for (const [k, z] of Object.entries(a.short)) {
+    const x = get(s, k);
+    if (x.status !== "live" || x.halt || x.ambiguous || !marketOpen(s, stockRegion(x), t)) continue;
+    const escrow = z.collateral + z.proceeds, basis = z.proceeds;
+    releaseShort(s, z, u);
+    const filled = route(s, { id: id(s), u, k, side: "buy", kind: "cover", q: z.q, price: 0, t, c: 0, p: 0, liquidationBasis: basis, playerOnly: true }, t, true);
+    audit(s, "\u7834\u7522\u6E05\u7B97\u56DE\u88DC", { u, k, escrow, filled }, t);
+  }
   payAll(s, u, a.cash);
   writeOff(s, u, t);
   transfer(s, u, "mm", a.cash);
@@ -1965,7 +1982,7 @@ function risk(s, t) {
           for (let [lk, lq] of Object.entries(a.hold)) {
             let lx = get(s, lk);
             if (lx.status === "live" && !lx.ambiguous && !lx.halt && marketOpen(s, stockRegion(lx), t))
-              route(s, { id: id(s), u, k: lk, side: "sell", q: lq, price: 0, t }, t, true);
+              route(s, { id: id(s), u, k: lk, side: "sell", q: lq, price: 0, t, playerOnly: true }, t, true);
           }
           if (a.short[k]) cover(s, u, k, a.short[k].q, t, true);
         }
@@ -2497,6 +2514,55 @@ function closeSeason(s, t, force = false) {
   recordEarnings(s, earnings, t, s.history.at(-1).results);
 }
 
+// src/engine/features/liquidationCorrection.js
+function repairJanuaryLiquidation(s, t) {
+  if (s.month !== "2027-01" || s.settled || s.paused || s.audit.some((e) => e.action === "\u7834\u7522\u6E05\u7B97\u66F4\u6B63" && e.details?.incident === "2027-01-01-AP-Nagitololz")) return 0;
+  const seller = Object.keys(s.accounts).find((u) => s.accounts[u].name === "TIZS");
+  const buyer = Object.keys(s.accounts).find((u) => s.accounts[u].name === "LastHopelolz");
+  if (!seller || !buyer || !s.users[seller] || s.users[seller].bankrupt) return 0;
+  const at = Date.parse("2027-01-01T18:28:21+08:00");
+  const i = s.trades.findIndex((v) => v.t >= at && v.t < at + 1e3 && v.buyer === buyer && v.seller === seller && v.kind === "cover" && v.q === 83 && v.price === 2e3 && s.stocks[v.k]?.name === "Nagitololz");
+  if (i < 0) return 0;
+  const tr = s.trades[i], k = tr.k, x = get(s, k);
+  if (x.region && x.region !== "AP" || x.status !== "live" || x.halt || x.ambiguous || !marketOpen(s, "AP", t)) return 0;
+  const def = s.audit.find((e) => e.t === tr.t && e.action === "\u501F\u5238\u9055\u7D04" && e.details?.u === buyer && e.details.k === k);
+  if (!def || !s.audit.some((e) => e.t === tr.t && e.action === "\u7834\u7522" && e.details?.u === buyer)) return 0;
+  const lastFailure = s.audit.filter((e) => e.t < tr.t && e.action === "\u7834\u7522" && e.details?.u === buyer).at(-1)?.t ?? 0;
+  let q = 0, proceeds2 = 0;
+  for (const v of s.trades.slice(0, i + 1)) {
+    if (v.t <= lastFailure || v.k !== k) continue;
+    if (v.seller === buyer && ["short", "short/cover"].includes(v.kind)) {
+      q += v.q;
+      proceeds2 += v.q * v.price;
+    }
+    if (v.buyer === buyer && ["cover", "short/cover"].includes(v.kind)) {
+      if (!Number.isSafeInteger(v.buyerPnl) || v.buyerPnlEstimated) return 0;
+      q -= v.q;
+      proceeds2 -= v.q * v.price + v.buyerPnl;
+      if (q < 0 || proceeds2 < 0) return 0;
+    }
+  }
+  if (q !== def.details.shares || q <= 0 || proceeds2 <= 0) return 0;
+  const escrow = 2 * proceeds2;
+  const o = s.orders.find((o2) => o2.id === tr.sellOrder && o2.u === seller && o2.k === k && o2.side === "sell" && !o2.kind && o2.price === tr.price && o2.t <= tr.t && !o2.amendedAt);
+  if (!o) return 0;
+  const n = Math.min(q, o.q, Math.floor(escrow / tr.price), Math.floor(available(s, "mm") / tr.price));
+  if (n <= 0 || lockedShares(s, seller, k) > (s.users[seller].hold[k] || 0)) return 0;
+  const a = s.users[seller], cost = n * tr.price, pnl = Number.isFinite(a.basis?.[k]) ? cost - n * a.basis[k] : null;
+  transfer(s, "mm", seller, cost);
+  move(s, seller, k, -n);
+  move(s, "mm", k, n);
+  if (!beneficial(a, k)) delete a.basis?.[k];
+  repayOnSale(s, seller, k, cost, t);
+  const order2 = writableOrder(s, o);
+  order2.q -= n;
+  s.orders = s.orders.filter((o2) => o2.q > 0);
+  x.volume += n;
+  s.trades.push({ id: id(s), k, buyer: "mm", seller, q: n, price: tr.price, t, kind: "liquidation-correction", sellerPnl: pnl, buyerPnl: null, sellOrder: tr.sellOrder, correctionFor: tr.id, defaultBuyer: buyer });
+  audit(s, "\u7834\u7522\u6E05\u7B97\u66F4\u6B63", { incident: "2027-01-01-AP-Nagitololz", original: tr.id, buyer, seller, k, q: n, price: tr.price, escrowLowerBound: escrow, cost }, t);
+  return n;
+}
+
 // src/engine/season/tick.js
 function runMarketChecks(s, t) {
   processStockLoans(s, t);
@@ -2566,6 +2632,7 @@ function tick(s, t, { force = false } = {}) {
   ))
     ipoClose(s, a, t);
   if (!s.paused) {
+    repairJanuaryLiquidation(s, t);
     cancel(s, (o) => o.intraday && o.deadline <= t);
     const stale = new Set(REGIONS.filter((r) => !regionFresh(s, r, t)));
     if (stale.size) cancel(s, (o) => o.u === "mm" && stale.has(stockRegion(s.stocks[o.k])));
