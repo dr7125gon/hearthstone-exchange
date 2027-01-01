@@ -17,6 +17,7 @@ import { QUOTE_STEP, quote, ensureBackstop } from '../features/maker.js';
 import { runConditions } from '../features/conditions.js';
 import { processStockLoans } from '../features/stockLending.js';
 import { risk, bankRisk } from '../features/risk.js';
+import { repairJanuaryLiquidation } from '../features/liquidationCorrection.js';
 import { initializeRiskPrices } from '../market/pricing.js';
 
 function runMarketChecks(s, t) {
@@ -96,6 +97,7 @@ export function tick(s, t, { force = false } = {}) {
   ))
     ipoClose(s, a, t);
   if (!s.paused) {
+    repairJanuaryLiquidation(s,t);
     cancel(s,o=>o.intraday&&o.deadline<=t);
     const stale = new Set(REGIONS.filter((r) => !regionFresh(s, r, t)));
     if (stale.size) cancel(s, (o) => o.u === 'mm' && stale.has(stockRegion(s.stocks[o.k])));

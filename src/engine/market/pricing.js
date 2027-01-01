@@ -46,7 +46,7 @@ export function initializeRiskPrices(s,t) {
   for(let i=s.trades.length-1;i>=0;i--){
     const row=s.trades[i];
     if(row.t<t-24*HOUR)break;
-    if(row.kind==='IPO'||row.t>t||s.stocks[row.k]?.status!=='live'||s.stocks[row.k].riskTradePrice!=null)continue;
+    if(row.kind==='IPO'||row.kind==='liquidation-correction'||row.t>t||s.stocks[row.k]?.status!=='live'||s.stocks[row.k].riskTradePrice!=null)continue;
     const q=Math.min(row.q,2000-(volume.get(row.k)||0));
     if(q<=0||!(row.price>0))continue;
     volume.set(row.k,(volume.get(row.k)||0)+q);
