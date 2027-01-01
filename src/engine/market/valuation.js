@@ -1,3 +1,4 @@
+import { dailyBand,clampBand,inBand } from './priceLimit.js';
 import { hold, get } from '../state/ledger.js';
 import { book } from '../state/orderbook.js';
 import { mark, riskReference } from './pricing.js';
@@ -6,10 +7,10 @@ import { marketOpen } from '../core/time.js';
 import { beneficial } from '../state/stockLoans.js';
 import { stockRegion } from '../core/util.js';
 
-function liquidation(s, u, k, index) {
+function liquidation(s, u, k, index,t) {
   let q = hold(s, u, k),
     total = 0;
-  for (let o of (index ? index.book(k, 'buy') : book(s, k, 'buy')).filter((o) => o.u !== u)) {
+  for (let o of (index ? index.book(k, 'buy') : book(s, k, 'buy')).filter((o) => o.u !== u&&inBand(dailyBand(s,get(s,k),t),o.price))) {
     let n = Math.min(q, o.q);
     total += n * o.price;
     q -= n;
@@ -29,7 +30,7 @@ export function safeEquity(s, u, t, stats) {
   for (const k of new Set([...Object.keys(a.hold),...Object.keys(a.lent||{})])) net += beneficial(a,k) * collateralPrice(s, k, t, stats);
   for (let [k, z] of Object.entries(a.short)) {
     let x = get(s, k);
-    net += z.collateral + z.proceeds - z.q * Math.max(mark(s, k, t, stats), riskReference(s,k,t,stats));
+    net += z.collateral + z.proceeds - z.q * Math.max(clampBand(dailyBand(s,x,t),mark(s,k,t,stats)),riskReference(s,k,t,stats));
   }
   return net;
 }
@@ -53,7 +54,7 @@ function valueAccount(s, u, t, details, stats, index) {
       basis = a.basis?.[k];
     equity += q * price;
     if (!details) continue;
-    liquid += liquidation(s, u, k, index); // lent stock is not immediately liquid
+    liquid += liquidation(s, u, k, index,t); // lent stock is not immediately liquid
     let pnl = Number.isFinite(basis) ? q * (price - basis) : null;
     longPnl[k] = { price, pnl };
     if (pnl === null) missingCost = true;
@@ -68,7 +69,7 @@ function valueAccount(s, u, t, details, stats, index) {
     unrealizedPnl += pnl;
     let q = z.q,
       cost = 0;
-    for (let o of (index ? index.book(k, 'sell') : book(s, k, 'sell')).filter((o) => o.u !== u)) {
+    for (let o of (index ? index.book(k, 'sell') : book(s, k, 'sell')).filter((o) => o.u !== u&&inBand(dailyBand(s,get(s,k),t),o.price))) {
       let n = Math.min(q, o.q);
       cost += n * o.price;
       q -= n;
