@@ -34,8 +34,8 @@
 - 獨立秘密 ADMIN_KEY，無預設部署密鑰。手動注資/回收、調整結算池、增發/回收造市庫存、全市場及個股停牌、重建掛單、調參、人工確認名稱／改名、強制確認最終結算、重設登入碼、稽核記錄。
 - 原子帳本每次交易校驗現金總額＝發行量，所有活躍股票庫存＋長倉＝發行量；借股數等於全部空倉股數。
 ## 實作架構與限制
-- Cloudflare Worker + SQLite-backed Durable Object（獨立交易資料庫），靜態資產由同一 Worker 提供。單一交易所物件串行化、SQLite transactionSync。五分鐘 Cron 唯讀抓取既有 GitHub Pages 快照，不連暴雪 API，不寫原網站。快照源：https://dr7125gon.github.io/hearthstone-ladder/data/latest.json
-- 本機 Node HTTP 伺服器僅供開發，JSON 持久化；正式使用 Durable Object。測試未實際部署遠端服務。初版將資料以 JSON 分塊存 SQLite 並原子更新，適合小型測試，不代表千人規模壓測通過。前端最近成交折線圖（非 K 線）；展示最近 200 筆交易，完整日誌在後端持久保存。未完成長期稽核查詢分頁、完整歷史成交前端、正式營運容量與安全審計。
+- Cloudflare Worker + SQLite-backed Durable Object（獨立交易資料庫），靜態資產由同一 Worker 提供。單一交易所物件串行化、SQLite transactionSync。每分鐘排程，每五分鐘唯讀抓取既有 GitHub Pages 快照，不連暴雪 API，不寫原網站。快照源：https://dr7125gon.github.io/hearthstone-ladder/data/latest.json
+- 本機 Node HTTP 伺服器僅供開發，JSON 持久化；正式使用 Durable Object。測試未實際部署遠端服務。SQLite 分表保存熱資料、成交及結算，首次讀取會遷移舊分段，詳見 [儲存說明](STORAGE.md)。尚未進行正式規模壓測。前端最近成交折線圖（非 K 線）；展示最近 200 筆交易，完整日誌在後端持久保存。未完成長期稽核查詢分頁、完整歷史成交前端、正式營運容量與安全審計。
 
 
 

@@ -18,7 +18,7 @@ npx wrangler login
 npx wrangler deploy
 npx wrangler secret put ADMIN_KEY
 ```
-最後一個指令輸入你自己產生的高熵管理員金鑰（不必提供給 ChatGPT）。部署名稱 hearthstone-exchange，wrangler.toml 已定義獨立 SQLite Durable Object、網站資產及五分鐘排程。無需建立 D1 或改原 Worker；Durable Object migration 會建立獨立 SQLite DB。
+最後一個指令輸入你自己產生的高熵管理員金鑰（不必提供給 ChatGPT）。部署名稱 hearthstone-exchange，wrangler.toml 已定義獨立 SQLite Durable Object、網站資產及每分鐘排程（每五分鐘抓取行情）。無需建立 D1 或改原 Worker；Durable Object migration 會建立獨立 SQLite DB。
 部署後使用 Wrangler 顯示的 workers.dev URL，先等待最多五至十分鐘首次快照，再註冊、發起 IPO。
  
 部署後驗證：
@@ -29,9 +29,13 @@ npx wrangler secret put ADMIN_KEY
 5. 月底確認末榜及實際官方截止時間。若需要人工確認，用「確認月底結算」，不可提前結算。
  
 ## 原始碼
-- src/engine.js：純交易核心、IPO、造市、融券、下市、結算
-- src/api.js：API、登入、管理權限
-- src/worker.js：Cloudflare Worker、Cron、SQLite DO
+
+升級前請先讀 [SQLite 遷移、回退與後續接入說明](STORAGE.md)。新版寫入後，舊分段不再更新。
+
+- src/engine/：純交易核心、IPO、造市、融券、下市、結算
+- src/server/：API、登入、管理權限
+- src/index.js、src/exchange.js：Cloudflare Worker、SQLite DO
+- src/worker/、src/services/、src/storage/：排程、行情、備援與持久化
 - public/：前端
 - test/：自動測試；本機 Node 版本已驗證
 - local.mjs：開發用 HTTP 伺服器
