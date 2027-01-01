@@ -127,7 +127,7 @@ test('unrealized profit uses portfolio valuations, excludes short collateral and
  s.orders=[];E.order(s,a,{k,side:'sell',type:'limit',q:10,price:150},end);E.order(s,b,{k,side:'buy',type:'market',q:10},end);
  let long=E.assets(s,a,end);assert.equal(long.longPnl[k].pnl,4500);assert.equal(long.unrealizedPnl,4500);assert.equal(E.assets(s,b,end).longPnl[k].pnl,0);
  E.quote(s,end+300000);E.short(s,b,{k,q:5},end+300000);
- let z=s.users[b].short[k],v=E.assets(s,b,end+300000);assert.equal(v.shortPnl[k].pnl,z.proceeds-z.q*E.mark(s,k,end+300000));assert.equal(v.unrealizedPnl,v.longPnl[k].pnl+v.shortPnl[k].pnl);
+ let z=s.users[b].short[k],v=E.assets(s,b,end+300000);assert.equal(v.shortPnl[k].pnl,z.proceeds-z.q*E.riskReference(s,k,end+300000));assert.equal(v.unrealizedPnl,v.longPnl[k].pnl+v.shortPnl[k].pnl);
  let before=v.unrealizedPnl;E.margin(s,b,k,100);assert.equal(E.assets(s,b,end+300000).unrealizedPnl,before);
  s.orders=[];E.order(s,a,{k,side:'sell',type:'limit',q:5,price:80},end+300000);E.cover(s,b,k,5,end+300000);
  let closed=E.assets(s,b,end+300000);assert.equal(closed.shortPnl[k],undefined);assert.equal(closed.unrealizedPnl,closed.longPnl[k].pnl);E.assertState(s);
@@ -172,7 +172,7 @@ test('decode historical rank baseline ignores incomplete snapshots',()=>{
 test('profitable cover can leave daily total unchanged when yesterday already included that floating profit',()=>{
  let {s,a,b,k,end}=listing();s.orders=[];E.order(s,a,{k,side:'buy',type:'limit',q:10,price:150},end);E.short(s,b,{k,q:10},end);
  let midnight=Date.parse('2026-12-31T00:00:00+08:00');E.recordDaily(s,midnight-1000);E.recordDaily(s,midnight);
- let base=s.users[b].daily.base,price=E.mark(s,k,midnight),before=E.assets(s,b,midnight).equity;
+ let base=s.users[b].daily.base,price=E.riskReference(s,k,midnight),before=E.assets(s,b,midnight).equity;
  s.orders=[];E.order(s,a,{k,side:'sell',type:'limit',q:10,price},midnight);E.cover(s,b,k,10,midnight);let v=E.view(s,b,midnight).users.find(x=>x.id===b);
  assert.equal(v.dailyRealizedPnl,10*(150-price));assert.ok(v.dailyRealizedPnl>0);assert.equal(v.equity,before);assert.equal(v.dailyPnl,before-base);assert.equal(v.unrealizedPnl,0);E.assertState(s);
 });
@@ -746,5 +746,72 @@ test('delivery default stays on account even when midnight forced cover succeeds
  E.processStockLoans(s,next+1000);
  assert.equal(s.accounts[b].deliveryDefaults,1);
  assert.equal(E.view(s,b,next).users.find(x=>x.id===b).lifetimeDeliveryDefaults,1);
+ E.assertState(s);
+});
+
+test('independent risk reference responds to actual player volume even with unchanged maker inventory',()=>{
+ const {s,a,b,k,end}=listing();s.orders=[];
+ const c=E.addAccount(s,'charlie','hash',end);
+ // Acquire shares with a normal maker sale before testing player-to-player.
+ // Direct ordinary transfer from the maker at a real quoted price.
+ E.route(s,{id:E.id(s),u:'mm',k,side:'sell',q:1000,price:100,t:end},end);
+ E.order(s,a,{k,side:'buy',type:'market',q:1000},end);
+ const mark=E.mark(s,k,end),base=E.riskReference(s,k,end),inventory=s.stocks[k].inventory;
+ E.order(s,a,{k,side:'sell',type:'limit',q:1,price:10000},end);
+ E.order(s,b,{k,side:'buy',type:'market',q:1},end);
+ const tiny=E.riskReference(s,k,end);
+ assert.ok(tiny<base*1.1);
+ E.order(s,a,{k,side:'sell',type:'limit',q:400,price:1000},end);
+ E.order(s,c,{k,side:'buy',type:'market',q:400},end);
+ assert.equal(E.mark(s,k,end),mark);assert.equal(s.stocks[k].inventory,inventory);
+ assert.ok(E.riskReference(s,k,end)>base*3);
+ assert.equal(E.view(s,c,end).stocks.find(x=>x.id===k).riskReference,E.riskReference(s,k,end));
+ E.assertState(s);
+});
+test('normal self trades conserve cash, shares, acquisition basis and realized pnl while changing risk price',()=>{
+ const {s,a,k,end}=listing();s.orders=[];
+ const oldCash=s.users[a].cash,oldShares=s.users[a].hold[k],oldBasis=s.users[a].basis[k],ref=E.riskReference(s,k,end);
+ E.order(s,a,{k,side:'sell',type:'limit',q:100,price:1000},end);
+ assert.equal(E.order(s,a,{k,side:'buy',type:'market',q:100},end),100);
+ assert.equal(s.users[a].cash,oldCash);assert.equal(s.users[a].hold[k],oldShares);assert.equal(s.users[a].basis[k],oldBasis);
+ assert.equal(s.trades.at(-1).kind,'self');assert.equal(s.trades.at(-1).sellerPnl,0);assert.equal(s.stocks[k].last,1000);
+ assert.ok(E.riskReference(s,k,end)>ref);
+ E.assertState(s);
+});
+test('self finance, short and cover do not match own quotes',()=>{
+ const {s,a,k,end}=listing();s.orders=[];
+ E.order(s,a,{k,side:'sell',type:'limit',q:10,price:100},end);
+ assert.equal(E.financeBuy(s,a,{k,q:10,type:'market'},end),0);
+ E.order(s,a,{k,side:'buy',type:'limit',q:10,price:90},end);
+ assert.equal(E.short(s,a,{k,q:10},end),0);
+ E.assertState(s);
+});
+test('risk initialization uses existing recent trades once, without minting or creating trades',()=>{
+ const {s,a,b,k,end}=listing();s.orders=[];
+ E.order(s,a,{k,side:'sell',type:'limit',q:100,price:1000},end);
+ E.order(s,b,{k,side:'buy',type:'market',q:100},end);
+ delete s.riskPriceVersion;delete s.stocks[k].riskTradePrice;
+ const issued=s.issued,count=s.trades.length,base=E.mark(s,k,end);
+ E.initializeRiskPrices(s,end);const risk=E.riskReference(s,k,end);
+ assert.ok(risk>base);E.initializeRiskPrices(s,end+1000);
+ assert.equal(E.riskReference(s,k,end+1000),risk);
+ assert.equal(s.issued,issued);assert.equal(s.trades.length,count);E.assertState(s);
+});
+test('sustained actual trading can trigger and execute a short cover without changing maker inventory',()=>{
+ const {s,a,b,k,end}=listing();s.orders=[];
+ const c=E.addAccount(s,'charlie','hash',end);
+ E.route(s,{id:E.id(s),u:'mm',k,side:'sell',q:1000,price:100,t:end},end);
+ E.order(s,a,{k,side:'buy',type:'market',q:1000},end);
+ E.order(s,a,{k,side:'buy',type:'limit',q:10,price:100},end);
+ assert.equal(E.short(s,b,{k,q:10,type:'market'},end),10);
+ const makerMark=E.mark(s,k,end);
+ E.order(s,a,{k,side:'sell',type:'limit',q:800,price:500},end);
+ E.order(s,c,{k,side:'buy',type:'market',q:800},end);
+ assert.equal(E.mark(s,k,end),makerMark);
+ assert.ok(E.riskReference(s,k,end)>175);
+ E.order(s,a,{k,side:'sell',type:'limit',q:10,price:500},end);
+ E.risk(s,end);
+ assert.equal(s.users[b].short[k],undefined);
+ assert.equal(s.trades.at(-1).kind,'cover');
  E.assertState(s);
 });

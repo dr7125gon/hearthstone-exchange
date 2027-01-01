@@ -17,6 +17,7 @@ import { QUOTE_STEP, quote, ensureBackstop } from '../features/maker.js';
 import { runConditions } from '../features/conditions.js';
 import { processStockLoans } from '../features/stockLending.js';
 import { risk, bankRisk } from '../features/risk.js';
+import { initializeRiskPrices } from '../market/pricing.js';
 
 function runMarketChecks(s, t) {
   processStockLoans(s,t);
@@ -33,6 +34,7 @@ export function afterCommand(s, t) {
   }
 }
 export function tick(s, t, { force = false } = {}) {
+  initializeRiskPrices(s,t);
   accrueBank(s, t);
   purgeTestRecords(s, t);
   syncAchievements(s, t);

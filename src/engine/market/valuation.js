@@ -1,6 +1,6 @@
 import { hold, get } from '../state/ledger.js';
 import { book } from '../state/orderbook.js';
-import { mark } from './pricing.js';
+import { mark, riskReference } from './pricing.js';
 import { bankDebt } from '../state/loans.js';
 import { marketOpen } from '../core/time.js';
 import { beneficial } from '../state/stockLoans.js';
@@ -29,7 +29,7 @@ export function safeEquity(s, u, t, stats) {
   for (const k of new Set([...Object.keys(a.hold),...Object.keys(a.lent||{})])) net += beneficial(a,k) * collateralPrice(s, k, t, stats);
   for (let [k, z] of Object.entries(a.short)) {
     let x = get(s, k);
-    net += z.collateral + z.proceeds - z.q * Math.max(mark(s, k, t, stats), x.last ?? 0);
+    net += z.collateral + z.proceeds - z.q * Math.max(mark(s, k, t, stats), riskReference(s,k,t,stats));
   }
   return net;
 }
@@ -60,7 +60,7 @@ function valueAccount(s, u, t, details, stats, index) {
     else unrealizedPnl += pnl;
   }
   for (let [k, z] of Object.entries(a.short)) {
-    let price = mark(s, k, t, stats),
+    let price = riskReference(s, k, t, stats),
       pnl = z.proceeds - z.q * price;
     equity += z.collateral + pnl;
     if (!details) continue;
