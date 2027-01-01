@@ -15,7 +15,7 @@ import { stockRegion, id, fail } from '../core/util.js';
 import { route } from '../market/matching.js';
 import { cover } from './short.js';
 import { eligible } from '../market/access.js';
-import { defaultStockLoan,forfeitLender } from '../state/stockLoans.js';
+import { defaultStockLoan,forfeitLender,recordDeliveryDefault } from '../state/stockLoans.js';
 import { makerBorrowLimit,makerLoaned,borrowReserved } from '../state/orderbook.js';
 import { mark } from '../market/pricing.js';
 
@@ -185,6 +185,7 @@ export function bankrupt(s, u, t) {
   for (let [k, z] of Object.entries(a.short)) {
     releaseShort(s, z, 'mm');
     let x = get(s, k);
+    if(z.naked)recordDeliveryDefault(s,u,k,z,t);
     defaultStockLoan(s,k,z);
     audit(s, '借券違約', { u, k, shares: z.q }, t);
   }

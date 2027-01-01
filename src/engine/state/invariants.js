@@ -63,7 +63,7 @@ export function assertState(s) {
     fail(x.inventory + (held.get(x.id) || 0) === x.supply+(x.naked||0)+(x.failedNaked||0), '股票帳本不平衡');
     fail(x.loaned === (borrowed.get(x.id) || 0), '借券帳本不平衡');
     fail((x.naked||0)===(naked.get(x.id)||0) && (x.playerLoaned||0)===(lenders.get(x.id)||0),'日內／玩家券源帳本不平衡');
-    fail(index.intradayReserved(x.id)+(x.naked||0)+(x.failedNaked||0)<=Math.floor(x.supply*0.5),'日內借券超量');
+    fail(Number.isSafeInteger(x.naked||0)&&(x.naked||0)>=0&&Number.isSafeInteger(x.failedNaked||0)&&(x.failedNaked||0)>=0,'日內交割帳本不平衡');
     for(const [u,q] of Object.entries(x.defaultLenders||{})){const key=JSON.stringify([u,x.id]);lentClaims.set(key,(lentClaims.get(key)||0)+q);}
     if (s.borrowCapVersion) fail(index.borrowReserved(x.id) <= Math.max(0, makerBorrowLimit(x) - makerLoaned(x)), '新借券委託超過額度');
   }

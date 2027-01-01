@@ -11,7 +11,7 @@ function portfolio(a, publicOnly = false) {
     ' ' +
     (a.title ? '<span class="achievement-title">' + esc(a.title) + '</span>' : '') +
     ' ' +
-    (a.bankrupt ? tag('已破產') : '') +
+    (a.bankrupt ? tag('已破產') : '') + (a.lifetimeDeliveryDefaults ? ' '+tag('違約交割 ×'+fmt(a.lifetimeDeliveryDefaults)) : '') +
     '</h2>' +
     (publicOnly ? btn('← 玩家排行', 'data-playerback') : '') +
     '</div><div class="triple">' +
@@ -19,6 +19,7 @@ function portfolio(a, publicOnly = false) {
     metric('銀行負債', fmt(a.debt || 0)) +
     metric('競賽資產', fmt(a.score ?? a.equity)) +
     metric('本季／生涯破產', fmt(a.bankruptcies || 0) + ' / ' + fmt(a.lifetimeBankruptcies || 0)) +
+    metric('本季／生涯違約交割', fmt(a.deliveryDefaults||0)+' / '+fmt(a.lifetimeDeliveryDefaults||0)) +
     metric('預估清算價值', fmt(a.liquid)) +
     metric('現金', fmt(a.cash)) +
     metric('今日總損益', signed(a.dailyPnl)) +
@@ -62,7 +63,7 @@ function portfolio(a, publicOnly = false) {
         fmt(Math.ceil((z.proceeds+0.75*z.collateral)/z.q)),
         fmt(z.naked||0)+' / '+fmt(Object.values(z.lenders||{}).reduce((n,q)=>n+q,0)),
         tag(z.forced ? '強制回補' : '持有'),
-        publicOnly ? '—' : btn('追加保證金', 'data-margin="' + k + '"'),
+        publicOnly ? '—' : btn('追加保證金', 'data-margin="' + k + '"') + (z.naked&&!z.forced ? btn('借券交割','data-borrowstock="'+k+'"') : ''),
       ]),
     ) +
     '</div>' +
