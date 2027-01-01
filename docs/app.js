@@ -32,7 +32,7 @@ function switchPage(p){page=p;selected=null;player=null;search='';render()}
 let seenTrade=0,seenConditions=new Map(),seenUser=null,seenMonth=null,refreshSeq=0;
 function fillNotices(d,silent){let own=d.myTrades||d.trades.filter(t=>t.buyer===d.u||t.seller===d.u),same=seenUser===d.u&&seenMonth===d.month;let next=own.reduce((n,t)=>Math.max(n,Number(t.id)),0);if(same&&d.u&&!silent){let latest=own.filter(t=>Number(t.id)>seenTrade);let failed=d.conditions.filter(c=>c.status==='failed'&&seenConditions.get(c.id)==='waiting');if(latest.length){let qty=latest.reduce((n,t)=>n+t.q,0),names=[...new Set(latest.map(t=>d.stocks.find(s=>s.id===t.k)?.name||t.k))];notice('委託成交｜'+names.join('、')+'，共 '+qty+' 股（'+latest.length+' 筆）','success');}if(failed.length)notice('條件單未成交｜'+failed.map(c=>c.error||'委託失敗').join('、'),'error');}
  seenUser=d.u;seenMonth=d.month;seenTrade=same?Math.max(seenTrade,next):next;seenConditions=new Map(d.conditions.map(c=>[c.id,c.status]));}
-const POLL_MS=60000,MAX_POLL_MS=300000;
+const POLL_MS=180000,MAX_POLL_MS=300000;
 let refreshInFlight=0,lastRefreshAttempt=0,nextPollMs=POLL_MS;
 async function refresh(force=false,silent=false){if(!force&&(busy||refreshInFlight||document.hidden||Date.now()-lastRefreshAttempt<nextPollMs))return;let seq=++refreshSeq;refreshInFlight++;lastRefreshAttempt=Date.now();try{let d=await api('state?'+(seasonChoice==='auto'?'region='+marketRegion:'season='+encodeURIComponent(seasonChoice)));if(seq!==refreshSeq)return;nextPollMs=POLL_MS;if(seasonChoice!=='auto'&&d.seasons&&!d.seasons.active.some(x=>x.month===seasonChoice))seasonChoice='auto';if(S&&S.month!==d.month){selected=null;player=null;renderedStock=null;if($('dialog').open)$('dialog').close();}fillNotices(d,silent);S=d;let bidButton=$('dialog').open&&$('modal').querySelector('[data-sendbid]'),ipoCurrent=bidButton&&S.ipos.find(i=>i.id===bidButton.dataset.sendbid);if(ipoCurrent&&$('ipoIndicative'))$('ipoIndicative').innerHTML='目前預估上市價 <strong class="gold">'+fmt(ipoCurrent.indicativePrice??ipoCurrent.floor)+'</strong> · 已認購 '+fmt(ipoCurrent.demand)+' / 5,000 股';let signature=JSON.stringify([S.month,S.seasons,S.source,S.error,S.markets,S.candidates,S.paused,S.settled,S.convergence>0,S.stocks,S.users,S.ipos,S.orders,S.conditions,S.trades,S.history,S.achievements,S.activeTitle]);if(force||signature!==lastRefresh){if(force||!$('content').contains(document.activeElement)||document.activeElement.tagName==='BUTTON'){lastRefresh=signature;render()}else updateClock()}else updateClock()}catch(e){if(seq===refreshSeq){nextPollMs=Math.min(MAX_POLL_MS,nextPollMs*2);notice('無法連線：'+e.message,'error')}}finally{refreshInFlight--}}
 function updateClock(){document.querySelectorAll('[data-end]').forEach(e=>{let n=Math.max(0,Math.ceil((Number(e.dataset.end)-Date.now())/1000));e.textContent=Math.floor(n/3600).toString().padStart(2,'0')+':'+Math.floor(n%3600/60).toString().padStart(2,'0')+':'+(n%60).toString().padStart(2,'0')})}
@@ -141,7 +141,7 @@ if(b.id==='adminrun'){adminKey=$('adminkey').value;let a=$('adminaction').value;
 });
 refresh(true);
 // Check locally every five seconds, but send at most one automatic request per
-// minute, never while hidden. Back off to five minutes on repeated errors.
+// three minutes, never while hidden. Back off to five minutes on errors.
 setInterval(()=>refresh(),5000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});
 setInterval(updateClock,1000);
