@@ -22,7 +22,7 @@ export function shortResult(s, u, d, t) {
   const x = tradable(s, d.k, t),
     a = p(s, u),
     requested = int(d.q, 1, d.intraday ? 1000000 : 10000);
-  fail(!a.short[d.k]?.forced, '強制回補中，不可加空');
+  fail(!a.short[d.k]?.forced&&!a.short[d.k]?.riskDeadline, '空單追繳或強制回補中，不可加空');
   openingAllowed(s, u, t);
   const market = d.type !== 'limit',
     price = market ? 0 : int(d.price, 1, 1e8),

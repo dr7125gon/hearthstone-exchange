@@ -519,6 +519,43 @@ function setRegionError(s, r, message) {
   marketState(s, r, true).sourceError = String(message || "\u8CC7\u6599\u540C\u6B65\u5931\u6557").slice(0, 250);
 }
 
+// src/engine/market/priceLimit.js
+var SHORT_GRACE = 10 * 60 * 1e3;
+var priceLimitEnabled = (s) => !!s.staggered && s.month >= "2027-01";
+function limitsActive(s, x, t) {
+  return priceLimitEnabled(s) && x?.status === "live" && t < marketCutoff(s, stockRegion(x)) - 24 * HOUR;
+}
+function openingPrice(s, x) {
+  return Math.max(1, Math.round(x.listPrice ?? s.ipos.find((i) => i.k === x.id && i.status === "closed")?.price ?? x.last ?? Math.max(1, Math.round(1e3 * (x.rank <= 50 ? 3 : 1) / Math.sqrt(x.rank || 2001))) * (x.anchor || 1)));
+}
+function dailyBand(s, x, t) {
+  if (!limitsActive(s, x, t)) return null;
+  const day = dayStart(t);
+  let base = x.dailyBand?.day === day ? x.dailyBand.base : null;
+  if (base == null) {
+    if (x.dailyBand) base = x.last ?? x.dailyBand.base;
+    else {
+      for (let i = s.trades.length - 1; i >= 0; i--) {
+        const v = s.trades[i];
+        if (v.k === x.id && v.t < day && v.kind !== "liquidation-correction") {
+          base = v.price;
+          break;
+        }
+      }
+      base ??= x.last ?? openingPrice(s, x);
+    }
+  }
+  base = Math.max(1, Math.round(base));
+  return { day, base, lower: Math.max(1, Math.ceil(base * 9 / 10)), upper: Math.max(1, Math.floor(base * 11 / 10)) };
+}
+function ensureBand(s, x, t) {
+  const band = dailyBand(s, x, t);
+  if (band && x.dailyBand?.day !== band.day) x.dailyBand = { day: band.day, base: band.base };
+  return band;
+}
+var inBand = (band, p2) => !band || p2 >= band.lower && p2 <= band.upper;
+var clampBand = (band, p2) => band ? Math.max(band.lower, Math.min(band.upper, p2)) : p2;
+
 // src/engine/market/pricing.js
 var weight = (r) => r > 0 ? (r <= 50 ? 3 : 1) / Math.sqrt(r) : 0;
 var ref = (r) => Math.max(1, Math.round(1e3 * weight(r)));
@@ -541,9 +578,10 @@ function observeRiskTrade(s, k, q, price, t) {
 }
 function riskReference(s, k, t = Date.now(), stats) {
   const x = get(s, k), base = mark(s, k, t, stats);
-  if (!Number.isFinite(x.riskTradePrice) || x.riskTradePrice <= 0) return base;
+  const band = dailyBand(s, x, t);
+  if (!Number.isFinite(x.riskTradePrice) || x.riskTradePrice <= 0) return clampBand(band, base);
   const w = RISK_TRADE_WEIGHT * (1 - convergence(s, t, stockRegion(x)));
-  return Math.max(1, Math.round(base * (1 - w) + x.riskTradePrice * w));
+  return clampBand(band, Math.max(1, Math.round(base * (1 - w) + x.riskTradePrice * w)));
 }
 function initializeRiskPrices(s, t) {
   if (s.riskPriceVersion === 1 || s.settled) return;
@@ -601,9 +639,9 @@ function expected(s, k, r = null, stats) {
 }
 
 // src/engine/market/valuation.js
-function liquidation(s, u, k, index) {
+function liquidation(s, u, k, index, t) {
   let q = hold(s, u, k), total = 0;
-  for (let o of (index ? index.book(k, "buy") : book(s, k, "buy")).filter((o2) => o2.u !== u)) {
+  for (let o of (index ? index.book(k, "buy") : book(s, k, "buy")).filter((o2) => o2.u !== u && inBand(dailyBand(s, get(s, k), t), o2.price))) {
     let n = Math.min(q, o.q);
     total += n * o.price;
     q -= n;
@@ -622,7 +660,7 @@ function safeEquity(s, u, t, stats) {
   for (const k of /* @__PURE__ */ new Set([...Object.keys(a.hold), ...Object.keys(a.lent || {})])) net += beneficial(a, k) * collateralPrice(s, k, t, stats);
   for (let [k, z] of Object.entries(a.short)) {
     let x = get(s, k);
-    net += z.collateral + z.proceeds - z.q * Math.max(mark(s, k, t, stats), riskReference(s, k, t, stats));
+    net += z.collateral + z.proceeds - z.q * Math.max(clampBand(dailyBand(s, x, t), mark(s, k, t, stats)), riskReference(s, k, t, stats));
   }
   return net;
 }
@@ -636,7 +674,7 @@ function valueAccount(s, u, t, details, stats, index) {
     let x = get(s, k), price = x.last ?? mark(s, k, t, stats), basis = a.basis?.[k];
     equity += q * price;
     if (!details) continue;
-    liquid += liquidation(s, u, k, index);
+    liquid += liquidation(s, u, k, index, t);
     let pnl = Number.isFinite(basis) ? q * (price - basis) : null;
     longPnl[k] = { price, pnl };
     if (pnl === null) missingCost = true;
@@ -649,7 +687,7 @@ function valueAccount(s, u, t, details, stats, index) {
     shortPnl[k] = { price, pnl };
     unrealizedPnl += pnl;
     let q = z.q, cost = 0;
-    for (let o of (index ? index.book(k, "sell") : book(s, k, "sell")).filter((o2) => o2.u !== u)) {
+    for (let o of (index ? index.book(k, "sell") : book(s, k, "sell")).filter((o2) => o2.u !== u && inBand(dailyBand(s, get(s, k), t), o2.price))) {
       let n = Math.min(q, o.q);
       cost += n * o.price;
       q -= n;
@@ -824,6 +862,11 @@ function makerBatch(s, t) {
     budget: () => index.available("mm"),
     inventory: (x) => x.inventory - index.lockedShares("mm", x.id) - index.borrowReserved(x.id),
     submit(o) {
+      const band = ensureBand(s, get(s, o.k), t);
+      if (band && (o.side === "buy" && o.price < band.lower || o.side === "sell" && o.price > band.upper)) return;
+      o.price = clampBand(band, o.price);
+      if (o.side === "buy") o.q = Math.min(o.q, Math.floor(index.available("mm") / o.price));
+      if (o.q <= 0) return;
       const side = o.side === "buy" ? "sell" : "buy";
       const opposite = index.book(o.k, side);
       const filled = match(s, o, t, false, false, opposite, index);
@@ -836,8 +879,11 @@ function route(s, o, t, market = false, ioc = false) {
   return match(s, o, t, market, ioc, book(s, o.k, o.side === "buy" ? "sell" : "buy"));
 }
 function match(s, o, t, market, ioc, opposite, index) {
+  const band = ensureBand(s, get(s, o.k), t);
+  const suspended = !market && !inBand(band, o.price);
   let filled = 0;
-  for (const a of opposite) {
+  for (const a of suspended ? [] : opposite) {
+    if (!inBand(band, a.price)) continue;
     if (o.playerOnly && (a.u === "mm" || o.kind === "cover" && a.kind === "short")) continue;
     if (a.u === o.u && (o.u === "mm" || o.kind || a.kind || ioc)) continue;
     if (!market && (o.side === "buy" ? a.price > o.price : a.price < o.price)) break;
@@ -1253,7 +1299,7 @@ function short(s, u, d, t) {
 }
 function shortResult(s, u, d, t) {
   const x = tradable(s, d.k, t), a = p(s, u), requested = int(d.q, 1, d.intraday ? 1e6 : 1e4);
-  fail(!a.short[d.k]?.forced, "\u5F37\u5236\u56DE\u88DC\u4E2D\uFF0C\u4E0D\u53EF\u52A0\u7A7A");
+  fail(!a.short[d.k]?.forced && !a.short[d.k]?.riskDeadline, "\u7A7A\u55AE\u8FFD\u7E73\u6216\u5F37\u5236\u56DE\u88DC\u4E2D\uFF0C\u4E0D\u53EF\u52A0\u7A7A");
   openingAllowed(s, u, t);
   const market = d.type !== "limit", price = market ? 0 : int(d.price, 1, 1e8), intraday = !!d.intraday, stockFree = intraday ? intradayFree(s, d.k) : makerBorrowFree(s, d.k);
   if (intraday) fail(makerBorrowFree(s, d.k) === 0, "\u8ACB\u5148\u4F7F\u7528\u4E00\u822C\u501F\u5238\u984D\u5EA6");
@@ -1603,6 +1649,7 @@ function ipoClose(s, a, t) {
   for (let { b, q } of awards) execute(s, x.id, b.u, "mm", q, price, t, "IPO");
   x.status = "live";
   x.initialInventory = x.inventory;
+  if (s.month >= "2027-01") x.listPrice = price;
   x.anchor = price / ref(x.rank || a.rank);
   a.bids = [];
 }
@@ -1674,7 +1721,7 @@ function financeBuyResult(s, u, d, t) {
   fail(maxBorrow >= 1, "\u878D\u8CC7\u81EA\u6709\u8CC7\u91D1\u6216\u9280\u884C\u8CC7\u91D1\u4E0D\u8DB3");
   let budget = 2 * maxBorrow, left = requested, q = 0;
   for (let o of book(s, d.k, "sell")) {
-    if (o.u === u) continue;
+    if (o.u === u || !inBand(dailyBand(s, x, t), o.price)) continue;
     if (!market && o.price > price) break;
     let n = Math.min(left, o.q, Math.floor(budget / o.price));
     q += n;
@@ -1801,6 +1848,7 @@ function quote(s, t, only = null) {
 }
 
 // src/engine/features/risk.js
+var shortGraceActive = (s, u, t) => priceLimitEnabled(s) && Object.values(s.users[u].short).some((z) => !z.forced && z.riskDeadline > t);
 function marginNeed(s, u, t) {
   let a = s.users[u], reasons = [], need = 0, net = safeEquity(s, u, t);
   for (let [k, l] of Object.entries(a.financeLoans || {})) {
@@ -1859,7 +1907,7 @@ function bankRisk(s, t) {
         payMargin(s, u, t);
       }
     }
-    if (marginNeed(s, u, t).need)
+    if (marginNeed(s, u, t).need && !shortGraceActive(s, u, t))
       for (let k of Object.keys(a.short)) {
         let x = get(s, k), z = a.short[k], ask = book(s, k, "sell").find((o) => o.u !== u && o.u !== "mm" && o.kind !== "short");
         if (!ask || ask.price >= (z.collateral + z.proceeds) / z.q || x.status !== "live" || x.halt || x.ambiguous || !marketOpen(s, stockRegion(x), t))
@@ -1881,8 +1929,9 @@ function bankRisk(s, t) {
       continue;
     }
     a.marginCall.required = check.need;
-    if (check.net <= 0 || !Object.keys(a.hold).length && !Object.keys(a.short).length && available(s, u) === 0)
-      bankrupt(s, u, t);
+    if (check.net <= 0 || !Object.keys(a.hold).length && !Object.keys(a.short).length && available(s, u) === 0) {
+      if (!shortGraceActive(s, u, t)) bankrupt(s, u, t);
+    }
   }
 }
 function logBankruptcy(s, u, t) {
@@ -1974,8 +2023,22 @@ function risk(s, t) {
       let x = get(s, k);
       if (x.status !== "live" || x.halt || x.ambiguous || !marketOpen(s, stockRegion(x), t))
         continue;
-      if (z.forced || riskReference(s, k, t) * z.q - z.proceeds >= 0.75 * z.collateral) {
+      const hit = riskReference(s, k, t) * z.q - z.proceeds >= 0.75 * z.collateral;
+      if (priceLimitEnabled(s) && !z.forced) {
+        if (!hit) {
+          delete z.riskDeadline;
+          continue;
+        }
+        if (!z.riskDeadline) {
+          z.riskDeadline = t + SHORT_GRACE;
+          cancel(s, (o) => o.u === u && o.k === k && o.kind === "short");
+          audit(s, "\u7A7A\u55AE\u8FFD\u7E73", { u, k, deadline: z.riskDeadline }, t);
+        }
+        if (t < z.riskDeadline) continue;
+      }
+      if (z.forced || hit) {
         z.forced = true;
+        delete z.riskDeadline;
         cancel(s, (o) => o.u === u);
         cover(s, u, k, z.q, t, true);
         if (a.short[k] && available(s, u) === 0) {
@@ -1988,7 +2051,7 @@ function risk(s, t) {
         }
       }
     }
-    if (Object.keys(a.short).length && accountEquity(s, u, t) <= 0) bankrupt(s, u, t);
+    if (Object.keys(a.short).length && !shortGraceActive(s, u, t) && accountEquity(s, u, t) <= 0) bankrupt(s, u, t);
   }
 }
 
@@ -2579,6 +2642,7 @@ function afterCommand(s, t) {
   }
 }
 function tick(s, t, { force = false } = {}) {
+  for (const x of Object.values(s.stocks)) ensureBand(s, x, t);
   initializeRiskPrices(s, t);
   accrueBank(s, t);
   purgeTestRecords(s, t);
@@ -2925,7 +2989,7 @@ function previousCloses(s, t) {
   const result = /* @__PURE__ */ new Map();
   for (let i = s.trades.length - 1; i >= 0; i--) {
     let trade2 = s.trades[i];
-    if (trade2.t < midnight && !result.has(trade2.k) && Number.isFinite(trade2.price) && trade2.price > 0)
+    if (trade2.t < midnight && trade2.kind !== "liquidation-correction" && !result.has(trade2.k) && Number.isFinite(trade2.price) && trade2.price > 0)
       result.set(trade2.k, trade2.price);
   }
   return result;
@@ -2992,6 +3056,7 @@ function publicMarket(s, t, stats = marketStats(s), index = orderIndex(s)) {
     ...dailyRankChange(s, x, t),
     reference: mark(s, x.id, t, stats),
     riskReference: riskReference(s, x.id, t, stats),
+    priceLimit: dailyBand(s, x, t),
     borrowLimit: makerBorrowLimit(x),
     makerLoaned: makerLoaned(x),
     intradayUnlimited: true,
@@ -3002,7 +3067,7 @@ function publicMarket(s, t, stats = marketStats(s), index = orderIndex(s)) {
     book: Object.fromEntries(
       ["buy", "sell"].map((side) => {
         let levels = {};
-        for (let o of index.book(x.id, side)) levels[o.price] = (levels[o.price] || 0) + o.q;
+        for (let o of index.book(x.id, side).filter((o2) => inBand(dailyBand(s, x, t), o2.price))) levels[o.price] = (levels[o.price] || 0) + o.q;
         return [
           side,
           Object.entries(levels).map(([price, q]) => ({ price: +price, q })).sort((a, b) => side === "buy" ? b.price - a.price : a.price - b.price).slice(0, 20)

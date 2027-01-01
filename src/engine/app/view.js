@@ -13,6 +13,7 @@ import { marketState, regionFresh } from '../state/regions.js';
 import { ipoView } from '../features/ipo.js';
 import { ledgerFor, exchangeMonths } from '../season/rollover.js';
 
+import { dailyBand,inBand } from '../market/priceLimit.js';
 export const publicTrade = ({ buyOrder, sellOrder, ...t }) => t;
 // Last actual trade before today's Taipei midnight is the prior closing price.
 export function previousCloses(s, t) {
@@ -21,7 +22,7 @@ export function previousCloses(s, t) {
   for (let i = s.trades.length - 1; i >= 0; i--) {
     let trade = s.trades[i];
     if (
-      trade.t < midnight &&
+      trade.t < midnight && trade.kind !== 'liquidation-correction' &&
       !result.has(trade.k) &&
       Number.isFinite(trade.price) &&
       trade.price > 0
@@ -97,6 +98,7 @@ export function publicMarket(s, t, stats = marketStats(s), index = orderIndex(s)
     ...dailyRankChange(s, x, t),
     reference: mark(s, x.id, t, stats),
     riskReference: riskReference(s,x.id,t,stats),
+    priceLimit: dailyBand(s,x,t),
     borrowLimit: makerBorrowLimit(x),
     makerLoaned:makerLoaned(x),
     intradayUnlimited:true,
@@ -107,7 +109,7 @@ export function publicMarket(s, t, stats = marketStats(s), index = orderIndex(s)
     book: Object.fromEntries(
       ['buy', 'sell'].map((side) => {
         let levels = {};
-        for (let o of index.book(x.id, side)) levels[o.price] = (levels[o.price] || 0) + o.q;
+        for (let o of index.book(x.id, side).filter(o=>inBand(dailyBand(s,x,t),o.price))) levels[o.price] = (levels[o.price] || 0) + o.q;
         return [
           side,
           Object.entries(levels)

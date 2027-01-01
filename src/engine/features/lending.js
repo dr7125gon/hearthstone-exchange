@@ -1,3 +1,4 @@
+import { dailyBand,inBand } from '../market/priceLimit.js';
 import { tradeDraft, commitTrade } from '../state/transaction.js';
 import { safeEquity } from '../market/valuation.js';
 import { due, accrueBank, newLoan, payLoan, trimLoans } from '../state/loans.js';
@@ -65,7 +66,7 @@ export function financeBuyResult(s, u, d, t) {
     left = requested,
     q = 0;
   for (let o of book(s, d.k, 'sell')) {
-    if (o.u === u) continue;
+    if (o.u === u||!inBand(dailyBand(s,x,t),o.price)) continue;
     if (!market && o.price > price) break;
     let n = Math.min(left, o.q, Math.floor(budget / o.price));
     q += n;

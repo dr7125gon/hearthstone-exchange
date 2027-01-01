@@ -62,7 +62,7 @@ function portfolio(a, publicOnly = false) {
         fmt(z.proceeds),
         fmt(Math.ceil((z.proceeds+0.75*z.collateral)/z.q)),
         fmt(z.naked||0)+' / '+fmt(Object.values(z.lenders||{}).reduce((n,q)=>n+q,0)),
-        tag(z.forced ? '強制回補' : '持有'),
+        z.riskDeadline&&!z.forced?'<strong class="negative">追繳 <span data-end="'+z.riskDeadline+'"></span></strong>':tag(z.forced ? '強制回補' : '持有'),
         publicOnly ? '—' : btn('追加保證金', 'data-margin="' + k + '"') + (z.naked&&!z.forced ? btn('借券交割','data-borrowstock="'+k+'"') : ''),
       ]),
     ) +

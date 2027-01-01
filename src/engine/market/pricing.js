@@ -1,3 +1,4 @@
+import { dailyBand,clampBand } from './priceLimit.js';
 import { marketCutoff } from '../core/time.js';
 import { HOUR, SETTLEMENT_CAP } from '../core/constants.js';
 import { get } from '../state/ledger.js';
@@ -33,9 +34,10 @@ export function observeRiskTrade(s,k,q,price,t) {
 // priority during the final 24 hours.
 export function riskReference(s,k,t=Date.now(),stats) {
   const x=get(s,k), base=mark(s,k,t,stats);
-  if(!Number.isFinite(x.riskTradePrice)||x.riskTradePrice<=0)return base;
+  const band=dailyBand(s,x,t);
+  if(!Number.isFinite(x.riskTradePrice)||x.riskTradePrice<=0)return clampBand(band,base);
   const w=RISK_TRADE_WEIGHT*(1-convergence(s,t,stockRegion(x)));
-  return Math.max(1,Math.round(base*(1-w)+x.riskTradePrice*w));
+  return clampBand(band,Math.max(1,Math.round(base*(1-w)+x.riskTradePrice*w)));
 }
 // Seed from already executed trades, without changing trades or balances.
 // Bound work to the past 24h and the latest 2,000 shares per listed symbol.
