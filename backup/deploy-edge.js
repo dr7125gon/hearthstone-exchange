@@ -166,6 +166,7 @@ function credit(s, u) {
     creditLoan: null,
     financeLoans: {},
     bankruptcies: 0,
+    deliveryDefaults: 0,
     rescueFunding: 0,
     marginCall: null
   };
@@ -177,7 +178,7 @@ function addAccount(s, name, hash2, t) {
   fail(!values(s.accounts).some((a) => a.name.toLowerCase() === name.toLowerCase()), "\u5E33\u865F\u5DF2\u5B58\u5728");
   fail(!s.settled && t < seasonEnd(s), "\u5E02\u5834\u5DF2\u4F11\u5E02");
   const u = id(s);
-  s.accounts[u] = { name, hash: hash2, sessions: [], bankruptcies: 0, activeTitle: null };
+  s.accounts[u] = { name, hash: hash2, sessions: [], bankruptcies: 0, deliveryDefaults: 0, activeTitle: null };
   credit(s, u);
   s.users[u].daily = {
     date: new Date(t + 8 * HOUR).toISOString().slice(0, 10),
@@ -221,7 +222,7 @@ function makerBorrowFree(s, k, reserved = borrowReserved(s, k)) {
   return Math.max(0, Math.min(x.inventory - reserved, makerBorrowLimit(x) - makerLoaned(x) - reserved));
 }
 var intradayReserved = (s, k) => s.orders.filter((o) => o.q > 0 && o.k === k && o.kind === "short" && o.intraday).reduce((n, o) => n + o.q, 0);
-var intradayFree = (s, k, reserved = intradayReserved(s, k)) => Math.max(0, Math.floor(s.stocks[k].supply * 0.5) - (s.stocks[k].naked || 0) - (s.stocks[k].failedNaked || 0) - reserved);
+var intradayFree = () => Infinity;
 var coverOrders = (s, u, k) => s.orders.filter((o) => o.q > 0 && o.u === u && o.k === k && o.kind === "cover");
 var available = (s, u) => cash(s, u) - lockedCash(s, u);
 var priority = (side) => (a, b) => (side === "buy" ? b.price - a.price : a.price - b.price) || Number(a.id) - Number(b.id);
@@ -385,7 +386,7 @@ function assertState(s) {
     invariant(x.inventory + (held2.get(x.id) || 0) === x.supply + (x.naked || 0) + (x.failedNaked || 0), "\u80A1\u7968\u5E33\u672C\u4E0D\u5E73\u8861");
     invariant(x.loaned === (borrowed.get(x.id) || 0), "\u501F\u5238\u5E33\u672C\u4E0D\u5E73\u8861");
     invariant((x.naked || 0) === (naked.get(x.id) || 0) && (x.playerLoaned || 0) === (lenders.get(x.id) || 0), "\u65E5\u5167\uFF0F\u73A9\u5BB6\u5238\u6E90\u5E33\u672C\u4E0D\u5E73\u8861");
-    invariant(index.intradayReserved(x.id) + (x.naked || 0) + (x.failedNaked || 0) <= Math.floor(x.supply * 0.5), "\u65E5\u5167\u501F\u5238\u8D85\u91CF");
+    invariant(Number.isSafeInteger(x.naked || 0) && (x.naked || 0) >= 0 && Number.isSafeInteger(x.failedNaked || 0) && (x.failedNaked || 0) >= 0, "\u65E5\u5167\u4EA4\u5272\u5E33\u672C\u4E0D\u5E73\u8861");
     for (const [u, q] of Object.entries(x.defaultLenders || {})) {
       const key = JSON.stringify([u, x.id]);
       lentClaims.set(key, (lentClaims.get(key) || 0) + q);
@@ -401,6 +402,14 @@ function assertState(s) {
 }
 
 // src/engine/state/stockLoans.js
+function recordDeliveryDefault(s, u, k, z, t) {
+  if (!z.naked || z.deliveryDefaultAt != null) return;
+  z.deliveryDefaultAt = t;
+  const a = s.users[u], account2 = s.accounts[u];
+  a.deliveryDefaults = (a.deliveryDefaults || 0) + 1;
+  account2.deliveryDefaults = (account2.deliveryDefaults || 0) + 1;
+  audit(s, "\u9055\u7D04\u4EA4\u5272", { u, k, q: z.naked }, t);
+}
 var beneficial = (a, k) => (a.hold[k] || 0) + (a.lent?.[k] || 0);
 function reduceClaim(s, owner, k, q) {
   const a = s.users[owner];
@@ -424,6 +433,7 @@ function returnShares(s, k, z, q) {
     if (!z.naked) {
       delete z.naked;
       delete z.nakedDeadline;
+      delete z.deliveryDefaultAt;
     }
   }
   for (const [u, count] of Object.entries(z.lenders || {})) {
@@ -1199,13 +1209,13 @@ function short(s, u, d, t) {
   return shortResult(s, u, d, t).filled;
 }
 function shortResult(s, u, d, t) {
-  const x = tradable(s, d.k, t), a = p(s, u), requested = int(d.q, 1, 1e4);
+  const x = tradable(s, d.k, t), a = p(s, u), requested = int(d.q, 1, d.intraday ? 1e6 : 1e4);
   fail(!a.short[d.k]?.forced, "\u5F37\u5236\u56DE\u88DC\u4E2D\uFF0C\u4E0D\u53EF\u52A0\u7A7A");
   openingAllowed(s, u, t);
   const market = d.type !== "limit", price = market ? 0 : int(d.price, 1, 1e8), intraday = !!d.intraday, stockFree = intraday ? intradayFree(s, d.k) : makerBorrowFree(s, d.k);
   if (intraday) fail(makerBorrowFree(s, d.k) === 0, "\u8ACB\u5148\u4F7F\u7528\u4E00\u822C\u501F\u5238\u984D\u5EA6");
   if (!market) {
-    fail(requested <= stockFree, intraday ? "\u65E5\u5167\u7121\u5238\u984D\u5EA6\u4E0D\u8DB3" : "\u9020\u5E02\u5546\u53EF\u501F\u5238\u984D\u5EA6\u4E0D\u8DB3");
+    if (!intraday) fail(requested <= stockFree, "\u9020\u5E02\u5546\u53EF\u501F\u5238\u984D\u5EA6\u4E0D\u8DB3");
     fail(available(s, u) >= requested * price, "\u81EA\u6709\u4FDD\u8B49\u91D1\u4E0D\u8DB3");
   }
   let q = market ? Math.min(
@@ -1250,7 +1260,7 @@ function coverResult(s, u, k, q, t, forced = false, d = {}) {
   if (!forced) tradable(s, k, t);
   else if (s.staggered && !marketOpen(s, stockRegion(x), t)) return { orderId: null, filled: 0 };
   let existing = coverOrders(s, u, k), free = z.q - sum(existing.map((o2) => o2.q));
-  q = int(q, 1, 1e6);
+  q = int(q, 1, forced ? Number.MAX_SAFE_INTEGER : 1e6);
   if (forced) q = Math.min(q, free);
   else fail(q <= free, "\u53EF\u56DE\u88DC\u80A1\u6578\u4E0D\u8DB3\uFF08\u542B\u672A\u6210\u4EA4\u59D4\u8A17\uFF09");
   if (!q) return { orderId: null, filled: 0 };
@@ -1298,7 +1308,7 @@ function amendOrder(s, u, d, t) {
   );
   tradable(s, o.k, t);
   p(s, u);
-  let q = int(d.q, 1, o.kind === "short" ? 1e4 : 1e6), price = int(d.price, 1, 1e8);
+  let q = int(d.q, 1, o.kind === "short" && !o.intraday ? 1e4 : 1e6), price = int(d.price, 1, 1e8);
   if (price === o.price && q <= o.q) {
     if (q < o.q) {
       o = writableOrder(s, o);
@@ -1893,6 +1903,7 @@ function bankrupt(s, u, t) {
   for (let [k, z] of Object.entries(a.short)) {
     releaseShort(s, z, "mm");
     let x = get(s, k);
+    if (z.naked) recordDeliveryDefault(s, u, k, z, t);
     defaultStockLoan(s, k, z);
     audit(s, "\u501F\u5238\u9055\u7D04", { u, k, shares: z.q }, t);
   }
@@ -1936,6 +1947,17 @@ function offerStock(s, u, k, q, t) {
   else delete a.lendOffer[k];
   audit(s, "\u51FA\u501F\u5238\u8A2D\u5B9A", { u, k, q }, t);
 }
+function playerLoanAvailable(s, k, index = null, exclude = null) {
+  return Object.entries(s.users).reduce((n, [owner, a]) => n + (owner === exclude || a.bankrupt ? 0 : Math.min(a.lendOffer?.[k] || 0, Math.max(0, (a.hold[k] || 0) - (index ? index.lockedShares(owner, k) : lockedShares(s, owner, k)) - (a.financeLoans?.[k]?.shares || 0)))), 0);
+}
+function borrowStockNow(s, u, k, t) {
+  tradable(s, k, t);
+  const z = p(s, u).short[k];
+  fail(z?.naked && z.nakedDeadline > t && !z.forced, "\u6C92\u6709\u5F85\u4EA4\u5272\u7684\u65E5\u5167\u7A7A\u55AE");
+  const before = z.naked;
+  convert(s, u, k, z, t);
+  fail((z.naked || 0) < before, "\u76EE\u524D\u6C92\u6709\u8DB3\u5920\u53EF\u501F\u5238\u6E90\u6216\u501F\u5238\u8CBB");
+}
 function convert(s, u, k, z, t) {
   const x = get(s, k), price = mark(s, k, t), unit = Math.max(1, Math.ceil(price * STOCK_LOAN_DAILY_RATE));
   for (const [owner, a] of Object.entries(s.users)) {
@@ -1964,6 +1986,7 @@ function convert(s, u, k, z, t) {
   if (!z.naked) {
     delete z.naked;
     delete z.nakedDeadline;
+    delete z.deliveryDefaultAt;
   }
 }
 function processStockLoans(s, t) {
@@ -1973,8 +1996,8 @@ function processStockLoans(s, t) {
     if (a.bankrupt) continue;
     for (const [k, z] of Object.entries(a.short)) {
       const x = get(s, k), open = marketOpen(s, stockRegion(x), t);
-      if (x.status !== "live" || !open) continue;
-      if (Object.keys(z.lenders || {}).length && (z.lenderFeeDay ?? day) < day) {
+      if (x.status !== "live") continue;
+      if (open && Object.keys(z.lenders || {}).length && (z.lenderFeeDay ?? day) < day) {
         const unit = Math.max(1, Math.ceil(mark(s, k, t) * STOCK_LOAN_DAILY_RATE));
         const days = Math.max(1, Math.floor((day - z.lenderFeeDay) / DAY));
         const cost = Object.values(z.lenders).reduce((n, q) => n + q * unit * days, 0);
@@ -1985,8 +2008,11 @@ function processStockLoans(s, t) {
       }
       if (!z.naked || z.nakedDeadline > t) continue;
       cancel(s, (o) => o.u === u && o.k === k && o.kind === "cover");
-      convert(s, u, k, z, t);
-      if (z.naked && !x.halt && !x.ambiguous) cover(s, u, k, z.naked, t, true);
+      if (z.deliveryDefaultAt == null) {
+        convert(s, u, k, z, t);
+        if (z.naked) recordDeliveryDefault(s, u, k, z, t);
+      }
+      if (z.naked && open && !x.halt && !x.ambiguous) cover(s, u, k, z.naked, t, true);
       if (a.short[k]?.naked) {
         a.short[k].forced = true;
         bankrupt(s, u, t);
@@ -2041,6 +2067,7 @@ function isolateTestRecords(s, t) {
   for (let [u, account2] of Object.entries(s.accounts)) {
     let completed = s.history.filter((h) => h.month !== TEST_MONTH).flatMap((h) => h.results || []).filter((r) => r.u === u);
     account2.bankruptcies = sum(completed.map((r) => r.bankruptcies ?? (r.bankrupt ? 1 : 0))) + (s.users[u]?.bankruptcies || 0);
+    account2.deliveryDefaults = sum(completed.map((r) => r.deliveryDefaults || 0)) + (s.users[u]?.deliveryDefaults || 0);
     delete account2.achievementBook;
     account2.activeTitle = null;
   }
@@ -2165,6 +2192,7 @@ function rollover(root, t) {
       old.rolloverBankruptcies = Object.fromEntries(
         Object.entries(old.accounts).map(([u, a]) => [u, a.bankruptcies || 0])
       );
+      old.rolloverDeliveryDefaults = Object.fromEntries(Object.entries(old.accounts).map(([u, a]) => [u, a.deliveryDefaults || 0]));
       trailing[oldMonth] = old;
     }
     Object.assign(next, {
@@ -2229,6 +2257,8 @@ function validateSettlement(s, t, force) {
 function prepareSettlement(s, t, force = false) {
   validateSettlement(s, t, force);
   accrueBank(s, t);
+  processStockLoans(s, t);
+  for (const [u, a] of Object.entries(s.users)) if (Object.values(a.short).some((z) => z.naked && z.deliveryDefaultAt != null)) logBankruptcy(s, u, t);
   return () => s.settled ? [] : settlePositions(s, t, force);
 }
 function settlePositions(s, t, force) {
@@ -2351,6 +2381,7 @@ function settlePositions(s, t, force) {
       score,
       bankrupt: a.bankrupt,
       bankruptcies: a.bankruptcies || 0,
+      deliveryDefaults: a.deliveryDefaults || 0,
       rescueFunding: a.rescueFunding || 0,
       settlement: {
         initialCash,
@@ -2510,6 +2541,7 @@ function mergePreviousAchievements(root, old) {
     let dest = root.accounts[u];
     if (!dest) continue;
     dest.bankruptcies = (dest.bankruptcies || 0) + Math.max(0, (a.bankruptcies || 0) - (old.rolloverBankruptcies?.[u] || 0));
+    dest.deliveryDefaults = (dest.deliveryDefaults || 0) + Math.max(0, (a.deliveryDefaults || 0) - (old.rolloverDeliveryDefaults?.[u] || 0));
     const from = achievementBook(a), to = achievementBook(dest);
     to.peak = Math.max(to.peak, from.peak);
     for (let [key, z] of Object.entries(from.stocks)) {
@@ -2848,7 +2880,9 @@ function publicMarket(s, t, stats = marketStats(s), index = orderIndex(s)) {
     reference: mark(s, x.id, t, stats),
     borrowLimit: makerBorrowLimit(x),
     makerLoaned: makerLoaned(x),
-    intradayAvailable: intradayFree(s, x.id, index.intradayReserved(x.id)),
+    intradayUnlimited: true,
+    intradayAvailable: null,
+    playerLendAvailable: playerLoanAvailable(s, x.id, index),
     borrowAvailable: makerBorrowFree(s, x.id, index.borrowReserved(x.id)),
     expected: expected(s, x.id, null, stats),
     book: Object.fromEntries(
@@ -2896,6 +2930,8 @@ function view(s, u, t, root = null) {
       ...value,
       score: value.equity - (a.rescueFunding || 0),
       lifetimeBankruptcies: s.accounts[id2].bankruptcies || 0,
+      deliveryDefaults: a.deliveryDefaults || 0,
+      lifetimeDeliveryDefaults: s.accounts[id2].deliveryDefaults || 0,
       safeEquity: id2 === u ? safeEquity(s, id2, t, stats) : void 0,
       creditLimit: id2 === u ? creditLimit(s, id2, t, stats) : void 0,
       dailyPnl: value.equity - base,
@@ -3147,6 +3183,7 @@ var routes = {
   "/api/condition": player(({ s, u, d, now }) => conditions(s, u, d, now)),
   "/api/amend-condition": player(({ s, u, d, now }) => amendCondition(s, u, d, now)),
   "/api/cancel-condition": player(({ s, u, d }) => revokeCondition(s, u, d.id)),
+  "/api/borrow-stock": player(({ s, u, d, now }) => borrowStockNow(s, u, d.k, now)),
   "/api/lend-offer": player(({ s, u, d, now }) => offerStock(s, u, d.k, d.q, now)),
   "/api/margin": player(({ s, u, d }) => margin(s, u, d.k, d.amount)),
   "/api/credit-borrow": player(({ s, u, d, now }) => borrowCredit(s, u, d.amount, now)),
@@ -3331,6 +3368,8 @@ var publicUserFields = [
   "bankrupt",
   "bankruptcies",
   "lifetimeBankruptcies",
+  "deliveryDefaults",
+  "lifetimeDeliveryDefaults",
   "cash",
   "equity",
   "liquid",

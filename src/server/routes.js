@@ -74,6 +74,7 @@ export const routes = {
   '/api/condition': player(({ s, u, d, now }) => E.conditions(s, u, d, now)),
   '/api/amend-condition': player(({ s, u, d, now }) => E.amendCondition(s, u, d, now)),
   '/api/cancel-condition': player(({ s, u, d }) => E.revokeCondition(s, u, d.id)),
+  '/api/borrow-stock': player(({s,u,d,now})=>E.borrowStockNow(s,u,d.k,now)),
   '/api/lend-offer': player(({s,u,d,now})=>E.offerStock(s,u,d.k,d.q,now)),
   '/api/margin': player(({ s, u, d }) => E.margin(s, u, d.k, d.amount)),
   '/api/credit-borrow': player(({ s, u, d, now }) => E.borrowCredit(s, u, d.amount, now)),

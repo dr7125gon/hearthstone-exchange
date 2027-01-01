@@ -21,7 +21,7 @@ export function short(s, u, d, t) {
 export function shortResult(s, u, d, t) {
   const x = tradable(s, d.k, t),
     a = p(s, u),
-    requested = int(d.q, 1, 10000);
+    requested = int(d.q, 1, d.intraday ? 1000000 : 10000);
   fail(!a.short[d.k]?.forced, '強制回補中，不可加空');
   openingAllowed(s, u, t);
   const market = d.type !== 'limit',
@@ -30,7 +30,7 @@ export function shortResult(s, u, d, t) {
     stockFree = intraday ? intradayFree(s,d.k) : makerBorrowFree(s, d.k);
   if(intraday) fail(makerBorrowFree(s,d.k)===0,'請先使用一般借券額度');
   if (!market) {
-    fail(requested <= stockFree, intraday?'日內無券額度不足':'造市商可借券額度不足');
+    if(!intraday) fail(requested <= stockFree, '造市商可借券額度不足');
     fail(available(s, u) >= requested * price, '自有保證金不足');
   }
   // Market orders are immediate-or-cancel: borrow only when actual buyers exist.
@@ -87,7 +87,7 @@ export function coverResult(s, u, k, q, t, forced = false, d = {}) {
   else if (s.staggered && !marketOpen(s, stockRegion(x), t)) return { orderId: null, filled: 0 };
   let existing = coverOrders(s, u, k),
     free = z.q - sum(existing.map((o) => o.q));
-  q = int(q, 1, 1000000);
+  q = int(q, 1, forced ? Number.MAX_SAFE_INTEGER : 1000000);
   if (forced) q = Math.min(q, free);
   else fail(q <= free, '可回補股數不足（含未成交委託）');
   if (!q) return { orderId: null, filled: 0 };

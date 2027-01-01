@@ -22,6 +22,7 @@ function players(host) {
           '清算估值',
           '現金',
           '破產次數',
+          '違約交割次數',
           '狀態',
         ],
         [],
@@ -46,7 +47,8 @@ function players(host) {
           fmt(a.liquid),
           fmt(a.cash),
           fmt(a.lifetimeBankruptcies || 0),
-          a.bankrupt ? tag('破產') : tag('交易中'),
+          fmt(a.lifetimeDeliveryDefaults||0),
+          (a.bankrupt ? tag('破產') : tag('交易中'))+(a.lifetimeDeliveryDefaults?' '+tag('違約交割'):''),
         ]),
       );
     },

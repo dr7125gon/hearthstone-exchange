@@ -10,6 +10,7 @@ import { logBankruptcy, writeOff } from '../features/risk.js';
 import { REGIONS } from '../core/constants.js';
 import { audit } from '../state/fresh.js';
 import { assertState } from '../state/invariants.js';
+import { processStockLoans } from '../features/stockLending.js';
 
 // Settle against a single frozen set of prices, never the last traded price.
 function validateSettlement(s, t, force) {
@@ -37,6 +38,8 @@ function validateSettlement(s, t, force) {
 export function prepareSettlement(s, t, force = false) {
   validateSettlement(s, t, force);
   accrueBank(s, t);
+  processStockLoans(s,t);
+  for(const [u,a] of Object.entries(s.users))if(Object.values(a.short).some(z=>z.naked&&z.deliveryDefaultAt!=null))logBankruptcy(s,u,t);
   return () => (s.settled ? [] : settlePositions(s, t, force));
 }
 export function settle(s, t, force = false) {
@@ -175,6 +178,7 @@ function settlePositions(s, t, force) {
       score,
       bankrupt: a.bankrupt,
       bankruptcies: a.bankruptcies || 0,
+      deliveryDefaults: a.deliveryDefaults || 0,
       rescueFunding: a.rescueFunding || 0,
       settlement: {
         initialCash,
