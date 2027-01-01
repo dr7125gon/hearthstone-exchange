@@ -35,6 +35,7 @@ function bankPage(a) {
     bankWarning(a) +
     '<div class="panel"><h2>銀行帳戶</h2><div class="triple">' +
     metric('淨資產', fmt(a.equity)) +
+    metric('銀行保守淨資產', fmt(a.safeEquity)) +
     metric('銀行負債', fmt(a.debt || 0)) +
     metric('可用現金', fmt(a.available)) +
     metric('可新增信貸', fmt(a.creditLimit || 0)) +

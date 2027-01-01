@@ -1,5 +1,5 @@
 import { sum, values, invariant as fail } from '../core/util.js';
-import { orderIndex } from './orderbook.js';
+import { orderIndex, makerBorrowLimit } from './orderbook.js';
 import { loans } from './loans.js';
 
 export function assertState(s) {
@@ -56,5 +56,6 @@ export function assertState(s) {
     );
     fail(x.inventory + (held.get(x.id) || 0) === x.supply, '股票帳本不平衡');
     fail(x.loaned === (borrowed.get(x.id) || 0), '借券帳本不平衡');
+    if (s.borrowCapVersion) fail(index.borrowReserved(x.id) <= Math.max(0, makerBorrowLimit(x) - x.loaned), '新借券委託超過額度');
   }
 }

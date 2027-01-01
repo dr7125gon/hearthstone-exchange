@@ -4,6 +4,7 @@ import { p, get, transfer, collateral } from '../state/ledger.js';
 import { int, fail, sum, id, stockRegion } from '../core/util.js';
 import {
   borrowReserved,
+  makerBorrowFree,
   available,
   book,
   lockedShares,
@@ -25,9 +26,9 @@ export function shortResult(s, u, d, t) {
   openingAllowed(s, u, t);
   const market = d.type !== 'limit',
     price = market ? 0 : int(d.price, 1, 1e8),
-    stockFree = x.inventory - borrowReserved(s, d.k);
+    stockFree = makerBorrowFree(s, d.k);
   if (!market) {
-    fail(requested <= stockFree, '借券庫存不足');
+    fail(requested <= stockFree, '造市商可借券額度不足');
     fail(available(s, u) >= requested * price, '自有保證金不足');
   }
   // Market orders are immediate-or-cancel: borrow only when actual buyers exist.

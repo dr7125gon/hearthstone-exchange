@@ -52,6 +52,7 @@ function tradingPosition(x) {
         fmt(z.entry) +
         ' · 未實現損益 ' +
         signed(a.shortPnl?.[x.id]?.pnl) +
+        ' · 強制回補參考價 ' + fmt(Math.ceil((z.proceeds + 0.75*z.collateral)/z.q)) +
         '</small>'
       : '') +
     '</div>'
@@ -153,10 +154,10 @@ function detail(host, x, notice) {
   );
   part(
     slot('supply'),
-    [x.inventory, x.loaned],
-    () => '實際庫存 ' + fmt(x.inventory) + ' 股 · 已借出 ' + fmt(x.loaned) + ' 股｜免手續費',
+    [x.inventory, x.loaned,x.borrowLimit,x.borrowAvailable],
+    () => '實際庫存 ' + fmt(x.inventory) + ' 股 · 已借出 ' + fmt(x.loaned) + ' 股／上限 ' + fmt(x.borrowLimit) + ' 股 · 可新增借券 ' + fmt(x.borrowAvailable) + ' 股｜免手續費',
   );
-  part(slot('position'), [me(), ui.S.orders, x.id], () => tradingPosition(x));
+  part(slot('position'), [me(), ui.S.orders, x.id, x.reference, x.borrowAvailable], () => tradingPosition(x));
   part(slot('recent'), [ui.S.trades, ui.S.accounts, x.name], () =>
     tradeTable(ui.S.trades.filter((t) => t.k === x.id)),
   );
@@ -176,25 +177,32 @@ function preview() {
   }
   let q = Math.max(0, +$('q').value || 0),
     price = +$('price').value || 0;
-  let left = q,
-    total = 0;
+  const a = me();
+  const locked = ui.S.orders.filter(o => o.k === x.id);
+  const shares = side === 'short' ? (x.borrowAvailable ?? x.inventory) :
+    side === 'sell' && a ? Math.max(0,(a.hold[x.id] || 0)-locked.filter(o=>o.side==='sell'&&o.kind!=='short').reduce((n,o)=>n+o.q,0)) :
+    side === 'cover' && a ? Math.max(0,(a.short[x.id]?.q || 0)-locked.filter(o=>o.kind==='cover').reduce((n,o)=>n+o.q,0)) : Infinity;
+  const cash = (side === 'short' || side === 'buy') && a ? Math.max(0,a.available) : Infinity;
+  const limitMax = Math.min(shares, (side === 'short' || side === 'buy') && a && price>0 ? Math.floor(cash/price) : Infinity);
+  let left = Math.min(q, shares), total = 0, filled=0;
   let book = x.book[side === 'buy' || side === 'cover' ? 'sell' : 'buy'];
   for (let o of book) {
     if (type === 'limit' && (['buy', 'cover'].includes(side) ? o.price > price : o.price < price))
       break;
-    let n = Math.min(left, o.q);
+    let n = Math.min(left, o.q, Math.floor(Math.max(0,cash-total)/o.price));
     total += n * o.price;
     left -= n;
+    filled += n;
     if (!left) break;
   }
   $('estimate').textContent =
     '依可見掛單估計可成交 ' +
-    fmt(q - left) +
+    fmt(filled) +
     ' 股，金額 ' +
     fmt(total) +
     '，均價 ' +
-    fmt(q - left ? total / (q - left) : null) +
-    '。' +
+    fmt(filled ? total / filled : null) +
+    '。' + (type==='limit' && Number.isFinite(limitMax) ? '目前最多可委託 '+fmt(limitMax)+' 股。' : '') +
     (side === 'short'
       ? '市價放空可部分成交，未成交餘量取消；限價放空可等待買方，須保留同額自有資金。'
       : '市價未成交餘量取消，限價可繼續掛單；未扣除自己的掛單，實際以撮合結果為準。');

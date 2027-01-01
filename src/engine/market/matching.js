@@ -15,6 +15,7 @@ import {
   available,
   lockedShares,
   borrowReserved,
+  makerBorrowLimit,
   book,
   orderIndex,
 } from '../state/orderbook.js';
@@ -76,8 +77,11 @@ function fillCheck(s, o, price, resting) {
     : o.side === 'sell'
       ? hold(s, o.u, o.k) - lockedShares(s, o.u, o.k) - (o.u === 'mm' ? borrowReserved(s, o.k) : 0)
       : 0;
+  const capFree = short ? Math.max(0, makerBorrowLimit(get(s, o.k)) - get(s, o.k).loaned
+    - borrowReserved(s, o.k) + (resting ? o.q : 0)) : 0;
   return (q) => {
     if (o.side === 'sell' && shares + (resting ? q : 0) < q) return false;
+    if (short && q > capFree) return false;
     if (o.side === 'sell' && !short) return true;
     const released = resting ? reserve(o) - reserve(sliced(o, q)) : 0;
     const part = cover ? portion(o, q) : null;
@@ -208,6 +212,7 @@ function match(s, o, t, market, ioc, opposite, index) {
         o.q,
         Math.floor(available(s, o.u) / o.price),
         get(s, o.k).inventory - lockedShares(s, 'mm', o.k) - borrowReserved(s, o.k),
+        Math.max(0, makerBorrowLimit(get(s, o.k)) - get(s, o.k).loaned - borrowReserved(s, o.k)),
       );
     if (o.q > 0) {
       fail(

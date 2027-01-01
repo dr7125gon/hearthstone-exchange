@@ -611,3 +611,43 @@ test('full IPO uses funded marginal bid, price improves monotonically as demand 
  let end=t+1800000;E.applySnapshot(s,{end,season:158,names},end);E.tick(s,end);
  assert.equal(i.price,200);assert.equal(s.users[a].hold[i.k]+s.users[b].hold[i.k],5000);E.assertState(s);
 });
+
+test('finite maker lending cap blocks recycled shares, reserves pending orders and releases on cover',()=>{
+  const {s,a,b,k,end}=listing(), x=s.stocks[k];
+  const cap=E.makerBorrowLimit(x);
+  assert.equal(cap,5000);
+  s.orders=[];
+  E.order(s,a,{k,side:'buy',type:'limit',q:cap,price:50},end);
+  assert.equal(E.short(s,b,{k,q:cap,type:'market'},end),cap);
+  assert.equal(s.stocks[k].loaned,cap);
+  assert.equal(E.makerBorrowFree(s,k),0);
+  assert.throws(()=>E.short(s,b,{k,q:1,type:'limit',price:60},end),/額度不足/);
+  E.assertState(s);
+  E.order(s,a,{k,side:'sell',type:'limit',q:100,price:50},end);
+  assert.equal(E.cover(s,b,k,100,end),100);
+  assert.equal(E.makerBorrowFree(s,k),100);
+  E.short(s,b,{k,q:100,type:'limit',price:500},end);
+  assert.equal(E.makerBorrowFree(s,k),0);
+  const o=s.orders.find(o=>o.kind==='short');
+  E.revoke(s,b,o.id);
+  assert.equal(E.makerBorrowFree(s,k),100);
+  E.assertState(s);
+});
+
+test('existing over-cap short is grandfathered and remains coverable',()=>{
+  const {s,a,b,k,end}=listing();
+  // Simulate a pre-cap position with valid share/cash accounting.
+  delete s.borrowCapVersion;
+  const x=s.stocks[k]; x.loaned=5660;
+  s.users[b].short[k]={q:5660,entry:50,collateral:283000,proceeds:283000,forced:false};
+  s.users[b].cash-=566000;
+  E.migrateExchange(s,end);
+  E.assertState(s);
+  assert.equal(s.users[b].short[k].q,5660);
+  assert.equal(E.makerBorrowFree(s,k),0);
+  s.orders=[];
+  E.order(s,a,{k,side:'sell',type:'limit',q:100,price:50},end);
+  assert.equal(E.cover(s,b,k,100,end),100);
+  assert.equal(s.users[b].short[k].q,5560);
+  E.assertState(s);
+});

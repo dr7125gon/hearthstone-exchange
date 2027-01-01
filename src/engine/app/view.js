@@ -2,8 +2,8 @@ import { dayStart, seasonEnd, marketOpen, marketCutoff, REGION_OFFSET } from '..
 import { values, stockRegion, rawStockName } from '../core/util.js';
 import { dailyRankChange } from '../market/snapshot.js';
 import { marketStats, mark, expected, convergence, ipoFloor } from '../market/pricing.js';
-import { orderIndex } from '../state/orderbook.js';
-import { assets } from '../market/valuation.js';
+import { orderIndex, makerBorrowLimit, makerBorrowFree } from '../state/orderbook.js';
+import { assets, safeEquity } from '../market/valuation.js';
 import { equippedTitle, achievementRows } from '../features/achievements.js';
 import { creditLimit } from '../features/lending.js';
 import { isTestMonth } from '../core/policy.js';
@@ -95,6 +95,8 @@ export function publicMarket(s, t, stats = marketStats(s), index = orderIndex(s)
     ...dailyPriceChange(x, closes.get(x.id)),
     ...dailyRankChange(s, x, t),
     reference: mark(s, x.id, t, stats),
+    borrowLimit: makerBorrowLimit(x),
+    borrowAvailable: makerBorrowFree(s, x.id, index.borrowReserved(x.id)),
     expected: expected(s, x.id, null, stats),
     book: Object.fromEntries(
       ['buy', 'sell'].map((side) => {
@@ -148,6 +150,7 @@ export function view(s, u, t, root = null) {
         ...value,
         score: value.equity - (a.rescueFunding || 0),
         lifetimeBankruptcies: s.accounts[id].bankruptcies || 0,
+        safeEquity: id === u ? safeEquity(s,id,t,stats) : undefined,
         creditLimit: id === u ? creditLimit(s, id, t, stats) : undefined,
         dailyPnl: value.equity - base,
         dailyBase: base,

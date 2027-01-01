@@ -25,7 +25,11 @@ $('nav').addEventListener('click', (e) => {
     ui.player = null;
     ui.search = '';
     refresh(true, true);
-  } else if (b.dataset.page) switchPage(b.dataset.page);
+  } else if (b.dataset.page) {
+    switchPage(b.dataset.page);
+    if(ui.S?.publicSnapshotAt && ['portfolio','bank','orders','achievements','ipo'].includes(b.dataset.page))
+      refresh(true,true);
+  }
 });
 $('close').onclick = () => $('dialog').close();
 $('account').onclick = () => {

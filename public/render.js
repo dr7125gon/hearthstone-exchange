@@ -69,6 +69,7 @@ function render() {
       : ui.S.paused || ui.S.settled || m.open === false
         ? '休市'
         : '● 市場開放') +
+    (ui.S.publicSnapshotAt ? ' · 共享行情 '+stamp(ui.S.publicSnapshotAt)+'（委託請以交易所即時結果為準）' : '') +
     (m.convergence > 0 && m.open ? ' · 結算日' : '') +
     (a?.bankrupt ? ' · 已破產，請前往銀行復活' : a?.marginCall ? ' · ⚠ 銀行追繳中' : '') +
     ' | ' +

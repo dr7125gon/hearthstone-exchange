@@ -27,6 +27,14 @@ export function borrowReserved(s, k) {
   for (const o of s.orders) if (o.q > 0 && o.k === k && o.kind === 'short') shares += o.q;
   return shares;
 }
+// One outstanding loan consumes one unit of finite maker lending capacity,
+// even when the borrowed shares were sold back to the maker. Resting orders
+// reserve capacity; a cover releases capacity only after an actual fill.
+export const makerBorrowLimit = (x) => Math.floor(x.supply * 0.5);
+export function makerBorrowFree(s, k, reserved = borrowReserved(s, k)) {
+  const x = s.stocks[k];
+  return Math.max(0, Math.min(x.inventory - reserved, makerBorrowLimit(x) - x.loaned - reserved));
+}
 export const coverOrders = (s, u, k) =>
   s.orders.filter((o) => o.q > 0 && o.u === u && o.k === k && o.kind === 'cover');
 export const available = (s, u) => cash(s, u) - lockedCash(s, u);
