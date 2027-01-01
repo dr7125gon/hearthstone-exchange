@@ -858,3 +858,44 @@ test('historical incident correction only settles the unchanged resting order on
  assert.equal(s.stocks[k].last,price);assert.equal(s.issued,issued);
  assert.equal(E.repairJanuaryLiquidation(s,at+20000),0);E.assertState(s);
 });
+
+function officialBandFixture(){
+ const time=Date.parse('2027-01-10T12:00:00+08:00'),s=E.fresh(time);E.prepareExchange(s,time);
+ const a=E.addAccount(s,'range_alice','hash',time),b=E.addAccount(s,'range_bob','hash',time),k='stock';
+ s.stocks[k]={id:k,name:'P1',rank:1,status:'live',inventory:10000,initialInventory:10000,supply:10000,loaned:0,volume:0,anchor:1/30,last:100,listPrice:100};
+ E.move(s,'mm',k,-1000);E.move(s,a,k,1000);
+ E.ensureBand(s,s.stocks[k],time);return {s,a,b,k,time};
+}
+test('daily range bounds all actual trades, maker quotes, and risk while retaining out-of-band orders',()=>{
+ const {s,a,b,k,time}=officialBandFixture();const x=s.stocks[k];
+ assert.deepEqual(E.dailyBand(s,x,time),{day:E.dayStart(time),base:100,lower:90,upper:110});
+ E.order(s,a,{k,side:'sell',type:'limit',q:10,price:1000},time);
+ assert.equal(E.order(s,b,{k,side:'buy',type:'market',q:10},time),0);
+ E.order(s,a,{k,side:'sell',type:'limit',q:10,price:110},time);
+ assert.equal(E.order(s,a,{k,side:'buy',type:'market',q:10},time),10);
+ assert.equal(x.last,110);assert.equal(s.trades.at(-1).kind,'self');
+ x.riskTradePrice=10000;assert.equal(E.riskReference(s,k,time),110);
+ assert.ok(s.orders.some(o=>o.price===1000));
+ const tomorrow=E.dayStart(time)+E.DAY;
+ assert.equal(E.ensureBand(s,x,tomorrow).upper,121);
+ assert.equal(E.dailyBand(s,x,E.marketCutoff(s,'AP')-24*E.HOUR),null);
+ E.assertState(s);
+});
+test('short risk waits ten minutes, clears if margin cures it, and only then forcibly covers',()=>{
+ const {s,a,b,k,time}=officialBandFixture();
+ E.order(s,a,{k,side:'buy',type:'limit',q:100,price:100},time);
+ E.short(s,b,{k,q:100},time);
+ // Previous day a 50-cost short; create the equal proceeds/collateral accounting
+ // for a position crossing its trigger at today's higher band.
+ const z=s.users[b].short[k];
+ E.releaseShort(s,z,b,5000,5000);z.entry=50;
+ E.order(s,a,{k,side:'sell',type:'limit',q:100,price:100},time);
+ s.stocks[k].riskTradePrice=110;E.risk(s,time);
+ assert.equal(z.riskDeadline,time+10*60000);assert.equal(z.forced,false);
+ E.risk(s,time+9*60000);assert.ok(s.users[b].short[k]);
+ E.margin(s,b,k,10000);E.risk(s,time+9*60000);assert.equal(z.riskDeadline,undefined);
+ E.releaseShort(s,z,b,10000,0);E.risk(s,time+10*60000);
+ const deadline=z.riskDeadline;assert.equal(deadline,time+20*60000);
+ E.risk(s,deadline);assert.equal(s.users[b].short[k],undefined);assert.equal(s.trades.at(-1).seller,a);
+ E.assertState(s);
+});
