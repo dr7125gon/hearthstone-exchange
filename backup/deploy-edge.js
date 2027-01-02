@@ -3155,6 +3155,37 @@ function exchangeView(root, selected, u, t) {
   return { ...v, seasons: exchangeMonths(root, t) };
 }
 
+// src/engine/features/stockNews.js
+var NEWS_MIN_SHARES = 10;
+var NEWS_MAX_LENGTH = 280;
+var NEWS_LIMIT = 30;
+var NEWS_COOLDOWN = 6e4;
+function stockNewsRole(s, u, k) {
+  const x = get(s, k);
+  const shares = s.users[u]?.hold[k] || 0;
+  const ratio = shares / x.supply;
+  const first = Object.entries(s.users).filter(([, a]) => !a.bankrupt && (a.hold[k] || 0) >= NEWS_MIN_SHARES).sort(([a, A], [b, B]) => (B.hold[k] || 0) - (A.hold[k] || 0) || Number(a) - Number(b))[0]?.[0];
+  if (ratio >= 0.2 && first === u) return "\u8463\u4E8B\u9577";
+  if (ratio >= 0.1) return "\u8463\u4E8B";
+  if (ratio >= 0.05) return "\u5927\u80A1\u6771";
+  if (ratio >= 0.01) return "\u80A1\u6771\u4EE3\u8868";
+  return "\u6D88\u606F\u4EBA\u58EB";
+}
+function postStockNews(s, u, d, t) {
+  const a = p(s, u), x = get(s, d.k);
+  fail(!s.paused && x.status === "live" && marketOpen(s, stockRegion(x), t), "\u6B64\u80A1\u7968\u76EE\u524D\u672A\u958B\u653E\u767C\u5E03\u6D88\u606F");
+  const shares = a.hold[x.id] || 0;
+  fail(shares >= NEWS_MIN_SHARES, "\u6301\u6709\u6B64\u80A1\u7968\u81F3\u5C11 10 \u80A1\u624D\u53EF\u767C\u5E03\u6D88\u606F");
+  fail(typeof d.text === "string", "\u8ACB\u8F38\u5165\u6D88\u606F\u5167\u5BB9");
+  const text = d.text.trim();
+  fail(text.length > 0 && [...text].length <= NEWS_MAX_LENGTH, "\u6D88\u606F\u5167\u5BB9\u9650 1\u2013280 \u5B57");
+  const previous = (x.news || []).find((n) => n.u === u);
+  fail(!previous || t - previous.t >= NEWS_COOLDOWN, "\u540C\u4E00\u6A94\u80A1\u7968\u6BCF\u5206\u9418\u9650\u767C\u5E03\u4E00\u5247\u6D88\u606F");
+  const entry = { id: id(s), u, name: s.accounts[u].name, role: stockNewsRole(s, u, x.id), shares, text, t };
+  x.news = [entry, ...x.news || []].slice(0, NEWS_LIMIT);
+  return { ok: true, entry };
+}
+
 // src/server/auth.js
 var hex = (b) => Array.from(new Uint8Array(b), (x) => x.toString(16).padStart(2, "0")).join("");
 var random = (n = 24) => hex(crypto.getRandomValues(new Uint8Array(n)));
@@ -3349,6 +3380,7 @@ var routes = {
       return { ok: true };
     }
   },
+  "/api/stock-news": { auth: "player", scope: "season", run: ({ s, u, d, now }) => postStockNews(s, u, d, now) },
   "/api/propose": player(
     ({ s, u, d, now }) => propose(s, u, String(d.name), now, d.region || "AP")
   ),

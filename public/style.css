@@ -29,3 +29,11 @@
 .achievement-cell{display:flex;flex-direction:column;gap:5px;align-items:flex-start;min-width:0}
 .achievement-cell progress{width:100%;max-width:130px;height:7px;accent-color:var(--gold)}
 .achievement-equip{padding:4px 9px;font-size:12px}
+
+/* Stock-specific shareholder news */
+.stock-news textarea{display:block;width:100%;box-sizing:border-box;resize:vertical;min-height:78px;background:#0f1926;color:inherit;border:1px solid var(--line);border-radius:7px;padding:10px;font:inherit}
+.stock-news .field{margin-top:12px}
+.news-list{margin-top:12px;max-height:500px;overflow:auto}
+.news-item{padding:12px 0;border-top:1px solid var(--line)}
+.news-item p{margin:7px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.news-role{color:var(--gold);font-size:12px;margin-right:4px}

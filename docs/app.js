@@ -1,4 +1,4 @@
-// ../../../../tmp/exchange-backup-KtaJbJ/components/clock.js
+// ../../../../tmp/exchange-backup-CTaKFr/components/clock.js
 function updateClock() {
   document.querySelectorAll("[data-end]").forEach((e) => {
     let n = Math.max(0, Math.ceil((Number(e.dataset.end) - Date.now()) / 1e3));
@@ -6,12 +6,12 @@ function updateClock() {
   });
 }
 
-// ../../../../tmp/exchange-backup-KtaJbJ/core/publicSnapshot.js
+// ../../../../tmp/exchange-backup-CTaKFr/core/publicSnapshot.js
 async function readPublicSnapshot() {
   return null;
 }
 
-// ../../../../tmp/exchange-backup-KtaJbJ/core/parts.js
+// ../../../../tmp/exchange-backup-CTaKFr/core/parts.js
 function shareData(old, next) {
   if (old === next || !old || !next || typeof old !== "object" || typeof next !== "object" || Array.isArray(old) !== Array.isArray(next))
     return next;
@@ -62,7 +62,7 @@ function keyedRows(body, items, key, cells) {
 }
 var rowHTML = (cells) => cells.map((c) => "<td>" + c + "</td>").join("");
 
-// ../../../../tmp/exchange-backup-KtaJbJ/core/format.js
+// ../../../../tmp/exchange-backup-CTaKFr/core/format.js
 var $ = (id) => document.getElementById(id);
 var fmt = (v) => v == null ? "\u2014" : Number(v).toLocaleString("zh-TW", { maximumFractionDigits: 2 });
 var esc = (s) => String(s ?? "").replace(
@@ -74,7 +74,7 @@ var w = (r) => (r <= 50 ? 3 : 1) / Math.sqrt(r);
 var signed = (v) => v == null ? "\u2014" : '<span class="' + (v > 0 ? "positive" : v < 0 ? "negative" : "muted") + '">' + (v > 0 ? "+" : "") + fmt(v) + "</span>";
 var orderLabel = (o) => ({ short: "\u878D\u5238\u653E\u7A7A", cover: "\u878D\u5238\u56DE\u88DC", buy: "\u8CB7\u5165", sell: "\u8CE3\u51FA", finance: "\u878D\u8CC7\u8CB7\u5165" })[o.kind || o.side] || o.side;
 
-// ../../../../tmp/exchange-backup-KtaJbJ/core/state.js
+// ../../../../tmp/exchange-backup-CTaKFr/core/state.js
 var ui = {
   achievementFilter: "all",
   achievementCategory: "all",
@@ -93,7 +93,7 @@ var ui = {
   noticeTimer: null
 };
 
-// ../../../../tmp/exchange-backup-KtaJbJ/core/selectors.js
+// ../../../../tmp/exchange-backup-CTaKFr/core/selectors.js
 var bySymbol = /* @__PURE__ */ new WeakMap();
 function lookup(list, k) {
   if (!bySymbol.has(list)) bySymbol.set(list, new Map(list.map((x) => [x.id, x])));
@@ -115,7 +115,7 @@ var regionOf = (x) => x?.region || "AP";
 var rawName = (x) => x?.rawName ?? x?.name;
 var currentMarket = () => ui.S.markets?.[ui.marketRegion] || (ui.marketRegion === "AP" ? { source: ui.S.source, error: ui.S.error, fresh: !!ui.S.source } : { source: null, error: "\u7B49\u5F85\u8A72\u5340\u5FEB\u7167", fresh: false });
 
-// ../../../../tmp/exchange-backup-KtaJbJ/components/prices.js
+// ../../../../tmp/exchange-backup-CTaKFr/components/prices.js
 function settlementNotice() {
   let m = currentMarket();
   if (m.open === false)
@@ -140,7 +140,7 @@ function lastPrice(x) {
   return '<span class="' + priceClass(x) + '">' + fmt(x.last) + "</span>";
 }
 
-// ../../../../tmp/exchange-backup-KtaJbJ/pages/history.js
+// ../../../../tmp/exchange-backup-CTaKFr/pages/history.js
 function history() {
   let h = ui.S.history.slice().reverse(), official = h.filter((m) => m.month !== "2026-12");
   let stats = Object.keys(ui.S.accounts).filter((u) => u !== "mm").map((u) => {
@@ -198,7 +198,7 @@ function history() {
   }).join("") + (h.length ? "" : empty("\u76EE\u524D\u5C1A\u7121\u5DF2\u7D50\u7B97\u7684\u6B63\u5F0F\u8CFD\u5B63"));
 }
 
-// ../../../../tmp/exchange-backup-KtaJbJ/pages/achievements.js
+// ../../../../tmp/exchange-backup-CTaKFr/pages/achievements.js
 function achievementPage(a) {
   let rows = ui.S.achievements || [], unlocked = rows.filter((r) => r.unlocked), current = rows.find((r) => r.id === ui.S.activeTitle);
   let filtered = rows.filter(
@@ -264,7 +264,7 @@ function achievementPage(a) {
   ) + '</select><select id="achCategory" aria-label="\u6210\u5C31\u985E\u5225">' + opts([["all", "\u5168\u90E8\u985E\u5225"], ...groups, ...kinds], ui.achievementCategory) + '</select><input id="achSearch" type="search" placeholder="\u641C\u5C0B\u7A31\u865F\u6216\u9078\u624B" value="' + esc(ui.achievementSearch) + '"></div></div>' + staticCards + stockSection + (!filtered.length && !stockSection ? empty("\u6C92\u6709\u7B26\u5408\u689D\u4EF6\u7684\u6210\u5C31") : "");
 }
 
-// ../../../../tmp/exchange-backup-KtaJbJ/pages/players.js
+// ../../../../tmp/exchange-backup-CTaKFr/pages/players.js
 function players(host) {
   part(
     host,
@@ -316,7 +316,7 @@ function players(host) {
   );
 }
 
-// ../../../../tmp/exchange-backup-KtaJbJ/components/trades.js
+// ../../../../tmp/exchange-backup-CTaKFr/components/trades.js
 function tradeTable(t, uid = null) {
   let headers = ["\u6642\u9593", "\u9078\u624B", "\u8CB7\u65B9", "\u8CE3\u65B9", "\u80A1\u6578", "\u6210\u4EA4\u50F9", "\u985E\u578B"];
   if (uid) headers.push("\u5DF2\u5BE6\u73FE\u640D\u76CA");
@@ -345,7 +345,7 @@ function tradeTable(t, uid = null) {
   ) + (uid ? '<p class="muted">\u5E73\u5009\u624D\u8A08\u7B97\u5DF2\u5BE6\u73FE\u640D\u76CA\u3002\u8CB7\u5165\u3001\u653E\u7A7A\u958B\u5009\u4E0D\u8A08\u640D\u76CA\uFF1B* \u4EE3\u8868\u820A\u7A7A\u55AE\u4F9D\u6210\u4EA4\u7D00\u9304\u4F30\u7B97\u3002</p>' : "") : empty("\u5C1A\u7121\u4EA4\u6613\u7D00\u9304");
 }
 
-// ../../../../tmp/exchange-backup-KtaJbJ/pages/orders.js
+// ../../../../tmp/exchange-backup-CTaKFr/pages/orders.js
 function ordersPage() {
   if (!me()) return empty("\u8ACB\u5148\u767B\u5165");
   let status = {
@@ -390,7 +390,7 @@ function ordersPage() {
   ) + "</div>";
 }
 
-// ../../../../tmp/exchange-backup-KtaJbJ/pages/bank.js
+// ../../../../tmp/exchange-backup-CTaKFr/pages/bank.js
 function bankWarning(a) {
   return a.marginCall ? '<div class="panel" style="border:1px solid #edb34c"><strong class="gold">\u26A0 \u9280\u884C\u8FFD\u7E73\uFF1A\u9700\u511F\u9084 ' + fmt(a.marginCall.required) + '</strong><p>\u5269\u9918\u6642\u9593 <span class="countdown" data-end="' + a.marginCall.deadline + '">\u2014</span> \xB7 \u903E\u6642\u81EA\u52D5\u64A4\u55AE\u3001\u4EE5\u73FE\u91D1\u9084\u6B3E\u53CA\u5E73\u5009\u3002</p><button data-bankpage>\u524D\u5F80\u9280\u884C</button></div>' : "";
 }
@@ -416,7 +416,7 @@ function bankPage(a) {
   return bankWarning(a) + '<div class="panel"><h2>\u9280\u884C\u5E33\u6236</h2><div class="triple">' + metric("\u6DE8\u8CC7\u7522", fmt(a.equity)) + metric("\u9280\u884C\u4FDD\u5B88\u6DE8\u8CC7\u7522", fmt(a.safeEquity)) + metric("\u9280\u884C\u8CA0\u50B5", fmt(a.debt || 0)) + metric("\u53EF\u7528\u73FE\u91D1", fmt(a.available)) + metric("\u53EF\u65B0\u589E\u4FE1\u8CB8", fmt(a.creditLimit || 0)) + metric("\u7AF6\u8CFD\u8CC7\u7522", fmt(a.score ?? a.equity)) + metric("\u672C\u5B63\uFF0F\u751F\u6DAF\u7834\u7522", fmt(a.bankruptcies || 0) + " / " + fmt(a.lifetimeBankruptcies || 0)) + '</div></div><div class="panel"><h2>\u4FE1\u7528\u8CB8\u6B3E</h2><p>\u6BCF\u65E5\u5229\u606F 1%\uFF0C\u6309\u6642\u9593\u7D2F\u8A08\u3002\u4E0D\u6307\u5B9A\u7528\u9014\uFF1B\u984D\u5EA6\u70BA\u4FDD\u5B88\u6DE8\u8CC7\u7522\u7684 50% \u6E1B\u65E2\u6709\u4FE1\u8CB8\uFF0C\u4E26\u53D7\u9280\u884C\u8CC7\u91D1\u9650\u5236\u3002</p>' + field("\u501F\u6B3E\u91D1\u984D", num("borrowAmount", Math.min(1e5, Math.max(1, a.creditLimit || 0)))) + '<button class="primary" id="creditBorrow" ' + (a.bankrupt || a.marginCall || !a.creditLimit ? "disabled" : "") + '>\u7533\u8ACB\u4FE1\u8CB8</button></div><div class="panel"><h2>\u80A1\u7968\u878D\u8CC7</h2><p>\u5F9E\u80A1\u7968\u4E0B\u55AE\u5340\u4F7F\u7528\u878D\u8CC7\u8CB7\u5165\uFF0C\u9280\u884C\u8CA0\u64D4\u6210\u4EA4\u91D1\u984D\u7D04\u4E00\u534A\uFF0C\u6BCF\u65E5\u5229\u606F 0.5%\u3002\u8CE3\u51FA\u540C\u6A94\u80A1\u7968\u512A\u5148\u511F\u9084\u878D\u8CC7\u3002\u878D\u8CC7\u9650\u50F9\u55AE\u672A\u6210\u4EA4\u90E8\u5206\u4E0D\u4FDD\u7559\u3002</p><button data-marketpage>\u524D\u5F80\u5E02\u5834</button></div><div class="panel"><h2>\u8CB8\u6B3E\u660E\u7D30</h2>' + (rows.length ? table(["\u985E\u578B", "\u672C\u91D1", "\u5229\u606F", "\u61C9\u9084\u91D1\u984D", "\u64CD\u4F5C"], rows) : empty("\u76EE\u524D\u6C92\u6709\u8CB8\u6B3E")) + '<p class="muted">\u878D\u8CC7\u8CA0\u50B5\u8D85\u904E\u62B5\u62BC\u80A1\u7968\u4FDD\u5B88\u50F9\u503C\u7684 70%\uFF0C\u6216\u4FE1\u8CB8\u8D85\u904E\u4FDD\u5B88\u6DE8\u8CC7\u7522\u7684 75%\uFF0C\u5C07\u767C\u51FA 15 \u5206\u9418\u8FFD\u7E73\u3002</p></div><div class="panel"><h2>\u7834\u7522\u8207\u5FA9\u6D3B</h2><p>\u7834\u7522\u5F8C\u53EF\u4FDD\u7559\u5E33\u865F\u9818\u53D6 100 \u842C\u91CD\u65B0\u958B\u59CB\uFF1B\u6BCF\u6B21\u5FA9\u6D3B\u6CE8\u8CC7\u5C07\u5F9E\u672C\u5B63\u7AF6\u8CFD\u8CC7\u7522\u6263\u9664\uFF0C\u7834\u7522\u6B21\u6578\u6C38\u4E45\u8A18\u9304\u3002</p>' + (a.bankrupt ? '<button class="primary" id="revive">\u5FA9\u6D3B\uFF08100 \u842C\uFF09</button>' : '<button id="declareBankruptcy">\u5BA3\u544A\u7834\u7522\uFF08\u9808\u7B26\u5408\u7834\u7522\u689D\u4EF6\uFF09</button>') + "</div>";
 }
 
-// ../../../../tmp/exchange-backup-KtaJbJ/pages/portfolio.js
+// ../../../../tmp/exchange-backup-CTaKFr/pages/portfolio.js
 function portfolio(a, publicOnly = false) {
   if (!a) return empty(ui.S.u ? "\u6B64\u5E33\u865F\u672A\u53C3\u8207\u8A72\u8CFD\u5B63" : "\u8ACB\u5148\u767B\u5165");
   return '<div class="panel"><div class="row between"><h2>' + esc(a.name) + " " + (a.title ? '<span class="achievement-title">' + esc(a.title) + "</span>" : "") + " " + (a.bankrupt ? tag("\u5DF2\u7834\u7522") : "") + (a.lifetimeDeliveryDefaults ? " " + tag("\u9055\u7D04\u4EA4\u5272 \xD7" + fmt(a.lifetimeDeliveryDefaults)) : "") + "</h2>" + (publicOnly ? btn("\u2190 \u73A9\u5BB6\u6392\u884C", "data-playerback") : "") + '</div><div class="triple">' + metric("\u6DE8\u8CC7\u7522", fmt(a.equity)) + metric("\u9280\u884C\u8CA0\u50B5", fmt(a.debt || 0)) + metric("\u7AF6\u8CFD\u8CC7\u7522", fmt(a.score ?? a.equity)) + metric("\u672C\u5B63\uFF0F\u751F\u6DAF\u7834\u7522", fmt(a.bankruptcies || 0) + " / " + fmt(a.lifetimeBankruptcies || 0)) + metric("\u672C\u5B63\uFF0F\u751F\u6DAF\u9055\u7D04\u4EA4\u5272", fmt(a.deliveryDefaults || 0) + " / " + fmt(a.lifetimeDeliveryDefaults || 0)) + metric("\u9810\u4F30\u6E05\u7B97\u50F9\u503C", fmt(a.liquid)) + metric("\u73FE\u91D1", fmt(a.cash)) + metric("\u4ECA\u65E5\u7E3D\u640D\u76CA", signed(a.dailyPnl)) + metric("\u4ECA\u65E5\u5DF2\u5BE6\u73FE\u640D\u76CA", signed(a.dailyRealizedPnl)) + metric("\u672A\u5BE6\u73FE\u640D\u76CA", signed(a.unrealizedPnl)) + '</div><p class="muted">\u4ECA\u65E5\u7E3D\u640D\u76CA\uFF1D\u76EE\u524D\u6DE8\u8CC7\u7522\u6E1B\u53BB\u6BCF\u65E5\u671F\u521D\u8CC7\u7522\uFF08\u5FA9\u6D3B\u6CE8\u8CC7\u4E0D\u5217\u70BA\u6536\u76CA\uFF09\uFF0C\u5DF2\u5305\u542B\u6D6E\u52D5\u640D\u76CA\uFF1B\u4ECA\u65E5\u5DF2\u5BE6\u73FE\u640D\u76CA\u70BA\u4ECA\u5929\u5E73\u5009\u7684\u640D\u76CA\u7E3D\u548C\uFF0C\u5176\u4E2D\u90E8\u5206\u53EF\u80FD\u6628\u65E5\u5DF2\u53CD\u6620\u5728\u5E33\u9762\u8CC7\u7522\u3002\u672A\u5BE6\u73FE\u640D\u76CA\u662F\u5C1A\u672A\u5E73\u5009\u7684\u6D6E\u52D5\u640D\u76CA\uFF0C\u6301\u80A1\u63A1\u6700\u65B0\u6210\u4EA4\u50F9\uFF08\u7121\u6210\u4EA4\u63A1\u53C3\u8003\u50F9\uFF09\uFF0C\u7A7A\u55AE\u63A1\u98A8\u96AA\u53C3\u8003\u50F9\u3002\u6E05\u7B97\u4F30\u503C\u4EE5\u53EF\u898B\u8CB7\u8CE3\u639B\u55AE\u8207\u5269\u9918\u7A7A\u55AE\u53C3\u8003\u50F9\u8A08\u7B97\uFF0C\u4E26\u975E\u4FDD\u8B49\u6210\u4EA4\u3002</p></div><div class="panel"><h2>\u6301\u80A1</h2>' + table(
@@ -477,7 +477,7 @@ function dailyPanel(a) {
   ) + "</div>";
 }
 
-// ../../../../tmp/exchange-backup-KtaJbJ/pages/ipo.js
+// ../../../../tmp/exchange-backup-CTaKFr/pages/ipo.js
 function ipos() {
   if (currentMarket().open === false) return settlementNotice();
   let m = currentMarket(), ongoing = ui.S.ipos.filter(
@@ -507,7 +507,7 @@ function ipos() {
   ) : empty(m.fresh ? "\u76EE\u524D\u6C92\u6709\u53EF\u767C\u8D77\u4E0A\u5E02\u7684\u9078\u624B" : "\u7B49\u5F85\u672C\u5340\u7B2C\u4E00\u4EFD\u6709\u6548\u6392\u884C\u699C\u5FEB\u7167")) + "</div>";
 }
 
-// ../../../../tmp/exchange-backup-KtaJbJ/pages/market.js
+// ../../../../tmp/exchange-backup-CTaKFr/pages/market.js
 function market(host, notice2) {
   part(
     host,
@@ -560,7 +560,7 @@ function market(host, notice2) {
   );
 }
 
-// ../../../../tmp/exchange-backup-KtaJbJ/components/chart.js
+// ../../../../tmp/exchange-backup-CTaKFr/components/chart.js
 function chart(x) {
   let trades = ui.S.trades.filter((t) => t.k === x.id).slice().reverse();
   if (!trades.length) return empty("\u5C1A\u7121\u6210\u4EA4\uFF0C\u4E0D\u986F\u793A\u865B\u69CB\u8D70\u52E2");
@@ -570,7 +570,7 @@ function chart(x) {
   return '<svg class="chart" viewBox="0 0 600 190" role="img" aria-label="\u6700\u8FD1\u6210\u4EA4\u50F9\u683C\u8D70\u52E2">' + [30, 75, 120, 165].map((y) => '<line x1="25" x2="575" y1="' + y + '" y2="' + y + '" stroke="#26354a"/>').join("") + '<polyline points="' + points + '" stroke="#39d9ac" fill="none" stroke-width="3"/><text x="25" y="22" fill="#8e9fb4" font-size="12">' + fmt(max) + '</text><text x="25" y="184" fill="#8e9fb4" font-size="12">' + fmt(min) + "</text></svg>";
 }
 
-// ../../../../tmp/exchange-backup-KtaJbJ/pages/stock.js
+// ../../../../tmp/exchange-backup-CTaKFr/pages/stock.js
 function tradingPosition(x) {
   let a = me();
   if (!a) return '<p class="muted">\u767B\u5165\u5F8C\u53EF\u67E5\u770B\u81EA\u5DF1\u7684\u6301\u5009\u3002</p>';
@@ -592,7 +592,7 @@ function detail(host, x, notice2) {
   part(
     host,
     [x.id],
-    () => '<div data-notice style="display:contents"></div><div class="row" data-heading></div><div class="grid" style="margin-top:15px"><div><div class="panel"><div data-price style="display:contents"></div><div data-chart style="display:contents"></div></div><div class="panel"><h2>\u59D4\u8A17\u7C3F</h2><div data-book style="display:contents"></div></div></div><div><div class="panel"><h2>\u4E0B\u55AE</h2><small data-supply></small><div data-position style="display:contents"></div>' + field(
+    () => '<div data-notice style="display:contents"></div><div class="row" data-heading></div><div class="grid" style="margin-top:15px"><div><div class="panel"><div data-price style="display:contents"></div><div data-chart style="display:contents"></div></div><div class="panel"><h2>\u59D4\u8A17\u7C3F</h2><div data-book style="display:contents"></div></div><div class="panel stock-news"><h2>\u6700\u65B0\u6D88\u606F</h2><small>\u80A1\u6771\u767C\u5E03\u7684\u904A\u6232\u5167\u6D88\u606F\uFF0C\u975E\u5B98\u65B9\u516C\u544A\uFF1B\u8EAB\u5206\u4F9D\u767C\u6587\u6642\u6301\u80A1\u6C7A\u5B9A\u3002</small><div data-news-compose></div><div data-news-list></div></div></div><div><div class="panel"><h2>\u4E0B\u55AE</h2><small data-supply></small><div data-position style="display:contents"></div>' + field(
       "\u64CD\u4F5C",
       '<select id="side"><option value="buy">\u8CB7\u5165</option><option value="sell">\u8CE3\u51FA</option><option value="short">\u878D\u5238\u653E\u7A7A</option><option value="intraday">\u7121\u5238\u7576\u6C96\u653E\u7A7A</option><option value="cover">\u878D\u5238\u56DE\u88DC</option></select>'
     ) + field(
@@ -629,6 +629,10 @@ function detail(host, x, notice2) {
       ])
     )
   );
+  const shares = me()?.hold?.[x.id] || 0;
+  const canPost = !!me() && !me().bankrupt && shares >= 10 && x.status === "live" && !ui.S.paused;
+  part(slot("news-compose"), [canPost, !!me(), ui.S.paused], () => canPost ? '<label class="field">\u767C\u5E03\u6D88\u606F<textarea id="stockNewsText" rows="3" maxlength="280" placeholder="\u5206\u4EAB\u9078\u624B\u8FD1\u6CC1\u3001\u80A1\u50F9\u89C0\u5BDF\u6216\u80A1\u6771\u770B\u6CD5"></textarea></label><button class="primary" id="postStockNews">\u767C\u5E03\u6D88\u606F</button><small> \u6BCF\u5206\u9418\u4E00\u5247\uFF0C\u6700\u591A 280 \u5B57\u3002</small>' : '<p class="muted">' + (ui.S.paused ? "\u4EA4\u6613\u6240\u66AB\u505C\u670D\u52D9\u3002" : !me() ? "\u767B\u5165\u4E26\u6301\u6709\u672C\u80A1\u81F3\u5C11 10 \u80A1\uFF0C\u5373\u53EF\u767C\u5E03\u6D88\u606F\u3002" : "\u6301\u6709\u672C\u80A1\u81F3\u5C11 10 \u80A1\uFF0C\u5373\u53EF\u767C\u5E03\u6D88\u606F\u3002") + "</p>");
+  part(slot("news-list"), [x.news], () => (x.news || []).length ? '<div class="news-list">' + x.news.map((n) => '<article class="news-item"><div class="row between"><strong><span class="news-role">' + esc(n.role) + "</span> " + esc(n.name) + "</strong><small>" + esc(stamp2(n.t)) + "</small></div><p>" + esc(n.text) + "</p><small>\u767C\u6587\u6642\u6301\u80A1 " + fmt(n.shares) + " \u80A1</small></article>").join("") + "</div>" : '<p class="muted">\u76EE\u524D\u9084\u6C92\u6709\u6D88\u606F\u3002</p>');
   part(
     slot("supply"),
     [x.inventory, x.loaned, x.borrowLimit, x.borrowAvailable, x.makerLoaned, x.intradayUnlimited, x.intradayAvailable, x.playerLendAvailable],
@@ -688,7 +692,7 @@ function maxCalc() {
   $("maxprofit").textContent = "\u6301\u6709 " + fmt(me()?.hold[x.id] || 0) + " \u80A1\uFF0C\u9810\u4F30\u6536\u5165 " + fmt(v * (me()?.hold[x.id] || 0)) + "\uFF1B" + (r <= 50 ? "\u524D50\u540D\u4E09\u500D\u52A0\u6210" : "\u672A\u53D6\u5F97\u524D50\u52A0\u6210") + (x.last ? "\uFF1B\u76F8\u5C0D\u6700\u65B0\u6210\u4EA4\u50F9 " + fmt((v / x.last - 1) * 100) + "%" : "");
 }
 
-// ../../../../tmp/exchange-backup-KtaJbJ/render.js
+// ../../../../tmp/exchange-backup-CTaKFr/render.js
 var screenKey;
 function render() {
   if (!ui.S) return;
@@ -840,7 +844,7 @@ function render() {
   updateClock();
 }
 
-// ../../../../tmp/exchange-backup-KtaJbJ/core/api.js
+// ../../../../tmp/exchange-backup-CTaKFr/core/api.js
 var BACKUP_API = String(window.BACKUP_API_URL || "").replace(/\/$/, "");
 var backupToken = () => sessionStorage.getItem("hearthstone_backup_session") || "";
 async function api(route, data, admin = false) {
@@ -868,7 +872,7 @@ async function api(route, data, admin = false) {
   return j;
 }
 
-// ../../../../tmp/exchange-backup-KtaJbJ/components/notice.js
+// ../../../../tmp/exchange-backup-CTaKFr/components/notice.js
 var notice = (m, kind = "info") => {
   $("alert").hidden = false;
   $("alert").dataset.kind = kind;
@@ -881,7 +885,7 @@ $("alertclose").onclick = () => {
   clearTimeout(ui.noticeTimer);
 };
 
-// ../../../../tmp/exchange-backup-KtaJbJ/core/refresh.js
+// ../../../../tmp/exchange-backup-CTaKFr/core/refresh.js
 var seenTrade = 0;
 var seenConditions = /* @__PURE__ */ new Map();
 var seenUser = null;
@@ -953,7 +957,7 @@ async function refresh(force = false, silent = false) {
   }
 }
 
-// ../../../../tmp/exchange-backup-KtaJbJ/actions/submit.js
+// ../../../../tmp/exchange-backup-CTaKFr/actions/submit.js
 async function action(route, data, admin = false) {
   if (ui.busy) return;
   ui.busy = true;
@@ -962,7 +966,7 @@ async function action(route, data, admin = false) {
     await refresh(true, true);
     if (j.filled === void 0)
       notice(
-        route === "amend-condition" ? "\u689D\u4EF6\u55AE\u5DF2\u4FEE\u6539" : route === "cancel-condition" ? "\u689D\u4EF6\u55AE\u5DF2\u64A4\u92B7" : route === "cancel" ? "\u59D4\u8A17\u5DF2\u64A4\u92B7" : "\u64CD\u4F5C\u5B8C\u6210",
+        route === "stock-news" ? "\u6D88\u606F\u5DF2\u767C\u5E03" : route === "amend-condition" ? "\u689D\u4EF6\u55AE\u5DF2\u4FEE\u6539" : route === "cancel-condition" ? "\u689D\u4EF6\u55AE\u5DF2\u64A4\u92B7" : route === "cancel" ? "\u59D4\u8A17\u5DF2\u64A4\u92B7" : "\u64CD\u4F5C\u5B8C\u6210",
         "success"
       );
     else {
@@ -990,13 +994,13 @@ async function action(route, data, admin = false) {
   }
 }
 
-// ../../../../tmp/exchange-backup-KtaJbJ/components/modal.js
+// ../../../../tmp/exchange-backup-CTaKFr/components/modal.js
 function modal(html) {
   $("modal").innerHTML = html + '<p class="modalerror negative"></p>';
   $("dialog").showModal();
 }
 
-// ../../../../tmp/exchange-backup-KtaJbJ/actions/admin.js
+// ../../../../tmp/exchange-backup-CTaKFr/actions/admin.js
 $("admin").onclick = () => modal(
   "<h2>\u7BA1\u7406\u54E1\u5F8C\u53F0</h2>" + field("\u7BA1\u7406\u91D1\u9470", '<input id="adminkey" type="password" autocomplete="off">') + field(
     "\u64CD\u4F5C",
@@ -1053,7 +1057,7 @@ async function adminAction(b, d) {
   }
 }
 
-// ../../../../tmp/exchange-backup-KtaJbJ/actions/auth.js
+// ../../../../tmp/exchange-backup-CTaKFr/actions/auth.js
 async function authAction(b, d) {
   if (b.id === "register" || b.id === "login") {
     let j = await action(b.id, {
@@ -1078,7 +1082,7 @@ async function authAction(b, d) {
   }
 }
 
-// ../../../../tmp/exchange-backup-KtaJbJ/actions/trade.js
+// ../../../../tmp/exchange-backup-CTaKFr/actions/trade.js
 async function tradeAction(b, d) {
   if (b.id === "financeTrade" && confirm("\u4F7F\u7528\u878D\u8CC7\u8CB7\u5165\uFF1F\u65E5\u5229\u7387 0.5%\uFF0C\u672A\u6210\u4EA4\u9918\u91CF\u53D6\u6D88\u3002"))
     await action("finance-buy", {
@@ -1107,7 +1111,7 @@ async function tradeAction(b, d) {
   }
 }
 
-// ../../../../tmp/exchange-backup-KtaJbJ/actions/bank.js
+// ../../../../tmp/exchange-backup-CTaKFr/actions/bank.js
 async function bankAction(b, d) {
   if (b.id === "creditBorrow" && confirm("\u78BA\u8A8D\u501F\u6B3E\uFF1F\u6BCF\u65E5\u5229\u7387 1%\u3002"))
     await action("credit-borrow", { amount: +$("borrowAmount").value });
@@ -1133,7 +1137,7 @@ async function bankAction(b, d) {
     await action("revive", {});
 }
 
-// ../../../../tmp/exchange-backup-KtaJbJ/actions/navigation.js
+// ../../../../tmp/exchange-backup-CTaKFr/actions/navigation.js
 function switchPage(p) {
   ui.page = p;
   ui.selected = null;
@@ -1142,7 +1146,7 @@ function switchPage(p) {
   render();
 }
 
-// ../../../../tmp/exchange-backup-KtaJbJ/actions/events.js
+// ../../../../tmp/exchange-backup-CTaKFr/actions/events.js
 $("nav").addEventListener("click", (e) => {
   let b = e.target.closest("button");
   if (!b) return;
@@ -1232,6 +1236,21 @@ document.addEventListener("click", async (e) => {
   let b = e.target.closest("button");
   if (!b) return;
   let d = b.dataset;
+  if (b.id === "postStockNews") {
+    const input = $("stockNewsText"), value = input?.value.trim();
+    if (!value) {
+      notice("\u8ACB\u8F38\u5165\u6D88\u606F\u5167\u5BB9", "error");
+      return;
+    }
+    b.disabled = true;
+    try {
+      if (await action("stock-news", { k: ui.selected, text: value }) && input)
+        input.value = "";
+    } finally {
+      b.disabled = false;
+    }
+    return;
+  }
   if (d.borrowstock) {
     await action("borrow-stock", { k: d.borrowstock });
     return;
@@ -1338,12 +1357,12 @@ document.addEventListener("click", async (e) => {
   if (b.id === "adminrun") return adminAction(b, d);
 });
 
-// ../../../../tmp/exchange-backup-KtaJbJ/actions/rules.js
+// ../../../../tmp/exchange-backup-CTaKFr/actions/rules.js
 $("rules").onclick = () => modal(
   "<h2>\u4EA4\u6613\u6240\u898F\u5247</h2><p>\u6BCF\u6708\u7368\u7ACB\u8CFD\u5B63\u3002\u6BCF\u6708 1 \u65E5\u53F0\u7063\u6642\u9593\u4E9E\u670D 00:00\u3001\u6B50\u670D 07:00\u3001\u7F8E\u670D 16:00 \u5404\u81EA\u4F11\u5E02\u8207\u958B\u555F\u65B0\u8CFD\u5B63\uFF0C\u524D\u4E00\u5B63\u7684\u8CC7\u7522\u8207\u65B0\u5B63\u5B8C\u5168\u9694\u96E2\uFF1B\u7F8E\u670D\u4F11\u5E02\u5F8C\u7D71\u4E00\u7D50\u7B97\u3002\u521D\u59CB\u865B\u64EC\u8CC7\u91D1 100 \u842C\u3002\u524D 200 \u540D\u53EF\u767C\u8D77 IPO\uFF0C\u91CD\u65B0\u4E0A\u5E02\u524D 500 \u540D\uFF1B\u6B63\u5F0F\u9700\u5169\u500B\u5E33\u865F\uFF0C12 \u6708\u6E2C\u8A66\u53EA\u9700\u4E00\u500B\u3002\u6BCF\u6A94 10,000 \u80A1\uFF0CIPO \u6700\u591A\u8A8D\u8CFC 5,000 \u80A1\uFF1B\u4F4E\u5E95\u50F9\u8D77\u6A19\uFF0C\u8A8D\u8CFC\u71B1\u5EA6\u8207\u51FA\u50F9\u5171\u540C\u6C7A\u5B9A\u7D71\u4E00\u4E0A\u5E02\u50F9\uFF0C\u8A8D\u8CFC\u4E0D\u8DB3\u6703\u6298\u50F9\uFF0C\u51FA\u50F9\u4F4E\u65BC\u4E0A\u5E02\u50F9\u4E0D\u7372\u914D\u3002\u6708\u5E95\u4EE5\u5171\u540C\u7D50\u7B97\u6C60\u5206\u914D\uFF0C\u524D 50 \u540D\u4E09\u500D\u52A0\u6210\uFF0C\u6BCF\u80A1\u6700\u9AD8\u70BA\u6392\u540D\u5E95\u50F9\u516C\u5F0F\u7684 1.5 \u500D\u3002\u6700\u5F8C 24 \u5C0F\u6642\u9020\u5E02\u5831\u50F9\u9010\u6B65\u9760\u8FD1\u9810\u4F30\u7D50\u7B97\u50F9\uFF0C\u73A9\u5BB6\u4ECD\u53EF\u81EA\u7531\u639B\u55AE\u3002</p><p>\u9020\u5E02\u5546\u6709\u9650\u8CC7\u91D1\u8207\u5EAB\u5B58\uFF1B\u6B63\u5E38\u639B\u55AE\u7528\u76E1\u6642\u6703\u5617\u8A66\u88DC\u4E0A\u9060\u50F9\u5C0F\u984D\u639B\u55AE\uFF0C\u6210\u4EA4\u4E0D\u4FDD\u8B49\u3002\u5E02\u50F9\u55AE\u53EF\u90E8\u5206\u6210\u4EA4\uFF0C\u672A\u6210\u4EA4\u9918\u91CF\u53D6\u6D88\u3002\u4EA4\u6613\u8207\u9020\u5E02\u5546\u501F\u5238\u514D\u624B\u7E8C\u8CBB\uFF1B\u653E\u7A7A\u53EF\u52A0\u78BC\u6216\u9650\u50F9\uFF0C\u9020\u5E02\u5546\u501F\u5238\u4E0A\u9650\u70BA\u767C\u884C\u91CF 50%\uFF08\u5DF2\u6210\u4EA4\u820A\u7A7A\u55AE\u4E0D\u8FFD\u6EAF\uFF09\uFF0C\u5DF2\u639B\u672A\u6210\u4EA4\u878D\u5238\u6703\u5360\u7528\u984D\u5EA6\u3002\u4E00\u822C\u5238\u7528\u76E1\u5F8C\u53EF\u7121\u5238\u7576\u6C96\uFF0C\u4E0D\u9650\u5168\u5E02\u5834\u65E5\u5167\u80A1\u6578\uFF0C\u4F46\u4ECD\u9808\u81EA\u6709\u4FDD\u8B49\u91D1\u8207\u771F\u5BE6\u6210\u4EA4\u3002\u53F0\u7063\u5348\u591C\uFF08\u6216\u5B63\u672B\u5340\u57DF\u4F11\u5E02\uFF09\u524D\u9808\u56DE\u88DC\u6216\u5411\u81EA\u9858\u51FA\u501F\u73A9\u5BB6\u501F\u5230\u80A1\u7968\uFF0C\u7D04\u6BCF\u65E5 0.5% \u501F\u5238\u8CBB\u3002\u672A\u501F\u5230\u4E14\u672A\u56DE\u88DC\u7684\u9918\u984D\u5373\u8A18\u9055\u7D04\u4EA4\u5272\uFF0C\u96A8\u5F8C\u5F37\u5236\u56DE\u88DC\uFF0C\u672A\u80FD\u5B8C\u6210\u5247\u7834\u7522\uFF1B\u9055\u7D04\u7D00\u9304\u4E0D\u56E0\u56DE\u88DC\u6216\u5FA9\u6D3B\u6D88\u9664\u3002100% \u81EA\u6709\u4FDD\u8B49\u91D1\uFF0C\u98A8\u96AA\u53C3\u8003\u50F9\u5E73\u6642\u7531\u8FD1\u671F\u6210\u4EA4\u8A0A\u865F 85% \u8207\u9020\u5E02\u4F30\u503C 15% \u7D44\u6210\uFF1B\u6BCF\u5BE6\u969B\u6210\u4EA4 200 \u80A1\u66F4\u65B0\u4E00\u534A\u6210\u4EA4\u8A0A\u865F\uFF0C\u55AE\u7B46\u5C0F\u984D\u6210\u4EA4\u5F71\u97FF\u5F88\u5C0F\u3002\u958B\u653E\u666E\u901A\u73FE\u80A1\u81EA\u6210\u4EA4\uFF08\u9808\u6709\u8DB3\u984D\u73FE\u91D1\u8207\u80A1\u7968\uFF09\uFF0C\u516C\u958B\u6A19\u793A\u4E14\u50C5\u6309 25% \u80A1\u6578\u66F4\u65B0\u98A8\u96AA\u53C3\u8003\u50F9\uFF1B\u4E0D\u7522\u751F\u5DF2\u5BE6\u73FE\u640D\u76CA\uFF0C\u878D\u8CC7\u3001\u878D\u5238\u53CA\u56DE\u88DC\u4E0D\u53EF\u81EA\u6210\u4EA4\u3002\u5B63\u672B\u6700\u5F8C 24 \u5C0F\u6642\u9010\u6F38\u56DE\u6B78\u7D50\u7B97\u53C3\u8003\uFF1B\u6BCF\u65E5\u4F9D\u6628\u6536\uFF08\u4E0A\u5E02\u9996\u65E5\u4F9D\u767C\u884C\u50F9\uFF09\u9650\u5236\u6F32\u8DCC \xB110%\uFF0C\u8D85\u51FA\u50F9\u683C\u7684\u639B\u55AE\u4FDD\u7559\u4F46\u66AB\u505C\u64AE\u5408\uFF0C\u6240\u6709\u6210\u4EA4\u53CA\u98A8\u96AA\u53C3\u8003\u50F9\u53D7\u9650\uFF1B\u5404\u5340\u7D50\u7B97\u524D\u6700\u5F8C24\u5C0F\u6642\u89E3\u9664\u3002\u8667\u640D75%\u555F\u52D510\u5206\u9418\u8FFD\u7E73\u5012\u6578\uFF0C\u53EF\u8FFD\u52A0\u4FDD\u8B49\u91D1\u6216\u56DE\u88DC\uFF0C\u903E\u671F\u5F37\u5236\u56DE\u88DC\u50C5\u64AE\u5408\u73A9\u5BB6\u73FE\u80A1\u8CE3\u55AE\uFF0C\u9055\u7D04\u7834\u7522\u6B78\u96F6\u3002\u699C\u5916\u9023\u7E8C60\u5206\u9418\u4E0B\u5E02\u3002\u6240\u6709\u73FE\u91D1\u3001\u6301\u80A1\u8207\u6210\u4EA4\u516C\u958B\uFF0C\u672A\u6210\u4EA4\u639B\u55AE\u533F\u540D\u3002</p>"
 );
 
-// ../../../../tmp/exchange-backup-KtaJbJ/backup-control.js
+// ../../../../tmp/exchange-backup-CTaKFr/backup-control.js
 $("replicaControl").onclick = () => modal("<h2>\u4E3B\u5099\u7AD9\u5207\u63DB</h2><p>\u53EA\u6709\u53E6\u4E00\u7AD9\u505C\u6B62\u4EA4\u6613\u5F8C\uFF0C\u624D\u80FD\u555F\u7528\u672C\u5099\u63F4\u7AD9\u3002\u81EA\u52D5\u540C\u6B65\u6BCF\u4E94\u5206\u9418\u4E00\u6B21\uFF0C\u7DCA\u6025\u5207\u63DB\u53EF\u80FD\u907A\u5931\u6700\u5F8C\u4E00\u6B21\u6210\u529F\u540C\u6B65\u5F8C\u7684\u4EA4\u6613\u3002</p>" + field("\u5099\u63F4\u7BA1\u7406\u91D1\u9470", '<input id="replicaKey" type="password" autocomplete="off">') + '<div class="row"><button id="replicaPull">\u64F7\u53D6\u5DF2\u51CD\u7D50\u4F86\u6E90</button><button class="primary" id="replicaOn">\u555F\u7528\u5099\u63F4\u4EA4\u6613</button><button class="danger" id="replicaOff">\u51CD\u7D50\u5099\u63F4\u4EA4\u6613</button></div><p><label><input id="replicaEmergency" type="checkbox"> \u539F\u7AD9\u5B8C\u5168\u5931\u806F\uFF1A\u6211\u5DF2\u5728\u5916\u90E8\u505C\u7528\u539F\u7AD9\uFF0C\u4E26\u63A5\u53D7\u6700\u5F8C\u4E00\u6B21\u540C\u6B65\u5F8C\u53EF\u80FD\u907A\u5931\u8CC7\u6599</label></p><pre id="replicaResult" style="white-space:pre-wrap"></pre>');
 document.addEventListener("click", async (e) => {
   const id = e.target.closest("button")?.id;
@@ -1366,7 +1385,7 @@ document.addEventListener("click", async (e) => {
   }
 });
 
-// ../../../../tmp/exchange-backup-KtaJbJ/app.js
+// ../../../../tmp/exchange-backup-CTaKFr/app.js
 refresh(true);
 setInterval(() => refresh(), 5e3);
 document.addEventListener("visibilitychange", () => {
