@@ -2,7 +2,7 @@ import { part } from '../core/parts.js';
 import { tradeTable } from '../components/trades.js';
 import { chart } from '../components/chart.js';
 import { rankMovement, lastPrice, priceChange } from '../components/prices.js';
-import { fmt, signed, esc, $, w } from '../core/format.js';
+import { fmt, signed, esc, $, w, stamp } from '../core/format.js';
 import { ui } from '../core/state.js';
 import {
   me,
@@ -83,7 +83,7 @@ function detail(host, x, notice) {
     host,
     [x.id],
     () =>
-      '<div data-notice style="display:contents"></div><div class="row" data-heading></div><div class="grid" style="margin-top:15px"><div><div class="panel"><div data-price style="display:contents"></div><div data-chart style="display:contents"></div></div><div class="panel"><h2>委託簿</h2><div data-book style="display:contents"></div></div></div><div><div class="panel"><h2>下單</h2><small data-supply></small><div data-position style="display:contents"></div>' +
+      '<div data-notice style="display:contents"></div><div class="row" data-heading></div><div class="grid" style="margin-top:15px"><div><div class="panel"><div data-price style="display:contents"></div><div data-chart style="display:contents"></div></div><div class="panel"><h2>委託簿</h2><div data-book style="display:contents"></div></div><div class="panel stock-news"><h2>最新消息</h2><small>股東發布的遊戲內消息，非官方公告；身分依發文時持股決定。</small><div data-news-compose></div><div data-news-list></div></div></div><div><div class="panel"><h2>下單</h2><small data-supply></small><div data-position style="display:contents"></div>' +
       field(
         '操作',
         '<select id="side"><option value="buy">買入</option><option value="sell">賣出</option><option value="short">融券放空</option><option value="intraday">無券當沖放空</option><option value="cover">融券回補</option></select>',
@@ -152,6 +152,14 @@ function detail(host, x, notice) {
       ]),
     ),
   );
+  const shares = me()?.hold?.[x.id] || 0;
+  const canPost = !!me() && !me().bankrupt && shares >= 10 && x.status === 'live' && !ui.S.paused;
+  part(slot('news-compose'), [canPost, !!me(), ui.S.paused], () => canPost
+    ? '<label class="field">發布消息<textarea id="stockNewsText" rows="3" maxlength="280" placeholder="分享選手近況、股價觀察或股東看法"></textarea></label><button class="primary" id="postStockNews">發布消息</button><small> 每分鐘一則，最多 280 字。</small>'
+    : '<p class="muted">'+(ui.S.paused?'交易所暫停服務。':!me()?'登入並持有本股至少 10 股，即可發布消息。':'持有本股至少 10 股，即可發布消息。')+'</p>');
+  part(slot('news-list'), [x.news], () => (x.news || []).length
+    ? '<div class="news-list">'+x.news.map(n => '<article class="news-item"><div class="row between"><strong><span class="news-role">'+esc(n.role)+'</span> '+esc(n.name)+'</strong><small>'+esc(stamp(n.t))+'</small></div><p>'+esc(n.text)+'</p><small>發文時持股 '+fmt(n.shares)+' 股</small></article>').join('')+'</div>'
+    : '<p class="muted">目前還沒有消息。</p>');
   part(
     slot('supply'),
     [x.inventory, x.loaned,x.borrowLimit,x.borrowAvailable,x.makerLoaned,x.intradayUnlimited,x.intradayAvailable,x.playerLendAvailable],
