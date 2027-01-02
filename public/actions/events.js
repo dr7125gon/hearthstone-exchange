@@ -119,6 +119,17 @@ document.addEventListener('click', async (e) => {
   let b = e.target.closest('button');
   if (!b) return;
   let d = b.dataset;
+  if (b.id === 'postStockNews') {
+    const input = $('stockNewsText'), value = input?.value.trim();
+    if (!value) { notice('請輸入消息內容', 'error'); return; }
+    b.disabled = true;
+    try {
+      if (await action('stock-news', { k: ui.selected, text: value }) && input)
+        input.value = '';
+    } finally { b.disabled = false; }
+    return;
+  }
+
   if(d.borrowstock){await action('borrow-stock',{k:d.borrowstock});return;}
   if(d.lendstock){
     const k=d.lendstock, a=ui.S.users.find(x=>x.id===ui.S.u);

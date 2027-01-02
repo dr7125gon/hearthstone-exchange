@@ -13,7 +13,9 @@ async function action(route, data, admin = false) {
     await refresh(true, true);
     if (j.filled === undefined)
       notice(
-        route === 'amend-condition'
+        route === 'stock-news'
+          ? '消息已發布'
+          : route === 'amend-condition'
           ? '條件單已修改'
           : route === 'cancel-condition'
             ? '條件單已撤銷'

@@ -61,6 +61,7 @@ export const routes = {
       return { ok: true };
     },
   },
+  '/api/stock-news': { auth: 'player', scope: 'season', run: ({ s, u, d, now }) => E.postStockNews(s, u, d, now) },
   '/api/propose': player(({ s, u, d, now }) =>
     E.propose(s, u, String(d.name), now, d.region || 'AP'),
   ),
